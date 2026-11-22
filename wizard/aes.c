@@ -72,55 +72,12 @@ struct _AESInfo
   Define declarations.
 */
 #define AESBlocksize 16
+#define AESRoundKeyWords 60UL  /* 4*(14+1): AES-256 key schedule */
 
 /*
   Global declarations.
 */
 static unsigned char
-  InverseLog[256] =
-  {
-      1,   3,   5,  15,  17,  51,  85, 255,  26,  46, 114, 150, 161, 248,
-     19,  53,  95, 225,  56,  72, 216, 115, 149, 164, 247,   2,   6,  10,
-     30,  34, 102, 170, 229,  52,  92, 228,  55,  89, 235,  38, 106, 190,
-    217, 112, 144, 171, 230,  49,  83, 245,   4,  12,  20,  60,  68, 204,
-     79, 209, 104, 184, 211, 110, 178, 205,  76, 212, 103, 169, 224,  59,
-     77, 215,  98, 166, 241,   8,  24,  40, 120, 136, 131, 158, 185, 208,
-    107, 189, 220, 127, 129, 152, 179, 206,  73, 219, 118, 154, 181, 196,
-     87, 249,  16,  48,  80, 240,  11,  29,  39, 105, 187, 214,  97, 163,
-    254,  25,  43, 125, 135, 146, 173, 236,  47, 113, 147, 174, 233,  32,
-     96, 160, 251,  22,  58,  78, 210, 109, 183, 194,  93, 231,  50,  86,
-    250,  21,  63,  65, 195,  94, 226,  61,  71, 201,  64, 192,  91, 237,
-     44, 116, 156, 191, 218, 117, 159, 186, 213, 100, 172, 239,  42, 126,
-    130, 157, 188, 223, 122, 142, 137, 128, 155, 182, 193,  88, 232,  35,
-    101, 175, 234,  37, 111, 177, 200,  67, 197,  84, 252,  31,  33,  99,
-    165, 244,   7,   9,  27,  45, 119, 153, 176, 203,  70, 202,  69, 207,
-     74, 222, 121, 139, 134, 145, 168, 227,  62,  66, 198,  81, 243,  14,
-     18,  54,  90, 238,  41, 123, 141, 140, 143, 138, 133, 148, 167, 242,
-     13,  23,  57,  75, 221, 124, 132, 151, 162, 253,  28,  36, 108, 180,
-    199,  82, 246,   1
-  },
-  Log[256] =
-  {
-      0,   0,  25,   1,  50,   2,  26, 198,  75, 199,  27, 104,  51, 238,
-    223,   3, 100,   4, 224,  14,  52, 141, 129, 239,  76, 113,   8, 200,
-    248, 105,  28, 193, 125, 194,  29, 181, 249, 185,  39, 106,  77, 228,
-    166, 114, 154, 201,   9, 120, 101,  47, 138,   5,  33,  15, 225,  36,
-     18, 240, 130,  69,  53, 147, 218, 142, 150, 143, 219, 189,  54, 208,
-    206, 148,  19,  92, 210, 241,  64,  70, 131,  56, 102, 221, 253,  48,
-    191,   6, 139,  98, 179,  37, 226, 152,  34, 136, 145,  16, 126, 110,
-     72, 195, 163, 182,  30,  66,  58, 107,  40,  84, 250, 133,  61, 186,
-     43, 121,  10,  21, 155, 159,  94, 202,  78, 212, 172, 229, 243, 115,
-    167,  87, 175,  88, 168,  80, 244, 234, 214, 116,  79, 174, 233, 213,
-    231, 230, 173, 232,  44, 215, 117, 122, 235,  22,  11, 245,  89, 203,
-     95, 176, 156, 169,  81, 160, 127,  12, 246, 111,  23, 196,  73, 236,
-    216,  67,  31,  45, 164, 118, 123, 183, 204, 187,  62,  90, 251,  96,
-    177, 134,  59,  82, 161, 108, 170,  85,  41, 157, 151, 178, 135, 144,
-     97, 190, 220, 252, 188, 149, 207, 205,  55,  63,  91, 209,  83,  57,
-    132, 60,   65, 162, 109,  71,  20,  42, 158,  93,  86, 242, 211, 171,
-     68,  17, 146, 217,  35,  32,  46, 137, 180, 124, 184,  38, 119, 153,
-    227, 165, 103,  74, 237, 222, 197,  49, 254,  24,  13,  99, 140, 128,
-    192, 247, 112,   7,
-  },
   SBox[256] =
   {
      99, 124, 119, 123, 242, 107, 111, 197,  48,   1, 103,  43, 254, 215,
@@ -143,6 +100,24 @@ static unsigned char
      40, 223, 140, 161, 137,  13, 191, 230,  66, 104,  65, 153,  45,  15,
     176,  84, 187, 22
   };
+
+/*
+  SecureWipe() zeros memory in a way the compiler cannot optimize away as a
+  dead store (plain memset/assignment on locals about to go out of scope is
+  routinely elided).
+*/
+static void SecureWipe(void *memory,const size_t length)
+{
+  volatile unsigned char
+    *p;
+
+  size_t
+    i;
+
+  p=(volatile unsigned char *) memory;
+  for (i=0; i < length; i++)
+    p[i]=0;
+}
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -173,14 +148,20 @@ WizardExport AESInfo *AcquireAESInfo(void)
   (void) memset(aes_info,0,sizeof(*aes_info));
   aes_info->blocksize=AESBlocksize;
   aes_info->key=AcquireStringInfo(32);
-  aes_info->encipher_key=(unsigned int *) AcquireQuantumMemory(60UL,
+  aes_info->encipher_key=(unsigned int *) AcquireQuantumMemory(AESRoundKeyWords,
     sizeof(*aes_info->encipher_key));
-  aes_info->decipher_key=(unsigned int *) AcquireQuantumMemory(60UL,
+  aes_info->decipher_key=(unsigned int *) AcquireQuantumMemory(AESRoundKeyWords,
     sizeof(*aes_info->decipher_key));
   if ((aes_info->key == (StringInfo *) NULL) ||
       (aes_info->encipher_key == (unsigned int *) NULL) ||
       (aes_info->decipher_key == (unsigned int *) NULL))
     ThrowWizardFatalError(CipherDomain,MemoryError);
+  (void) memset(GetStringInfoDatum(aes_info->key),0,
+    GetStringInfoLength(aes_info->key));
+  (void) memset(aes_info->encipher_key,0,
+    AESRoundKeyWords*sizeof(*aes_info->encipher_key));
+  (void) memset(aes_info->decipher_key,0,
+    AESRoundKeyWords*sizeof(*aes_info->decipher_key));
   aes_info->timestamp=time((time_t *) NULL);
   aes_info->signature=WizardSignature;
   return(aes_info);
@@ -202,7 +183,7 @@ WizardExport AESInfo *AcquireAESInfo(void)
 %
 %  The format of the DecipherAESBlock method is:
 %
-%     void DecipherAES(AESInfo *aes_info,const unsigned char *ciphertext,
+%     void DecipherAESBlock(AESInfo *aes_info,const unsigned char *ciphertext,
 %       unsigned char *plaintext)
 %
 %  A description of each parameter follows:
@@ -211,7 +192,7 @@ WizardExport AESInfo *AcquireAESInfo(void)
 %
 %    o ciphertext: The cipher text.
 %
-%    o plainttext: The plaint text.
+%    o plaintext: The plain text.
 %
 */
 
@@ -231,12 +212,29 @@ static inline void AddRoundKey(const unsigned int *ciphertext,
 static inline unsigned int ByteMultiply(const unsigned char alpha,
   const unsigned char beta)
 {
+  unsigned int
+    a,
+    b,
+    product;
+
+  ssize_t
+    i;
+
   /*
-    Byte multiply two elements of GF(2^m) (mix columns and inverse mix columns).
+    Byte multiply two elements of GF(2^8) (mix columns and inverse mix
+    columns).  Shift-and-add with masks keeps timing and memory access
+    independent of the operand values (the operands derive from the key).
   */
-  if ((alpha == 0) || (beta == 0))
-    return(0);
-  return((unsigned int) InverseLog[(Log[alpha]+Log[beta]) % 0xff]);
+  a=(unsigned int) alpha;
+  b=(unsigned int) beta;
+  product=0;
+  for (i=0; i < 8; i++)
+  {
+    product^=a & (0U-(b & 1U));
+    a=((a << 1) ^ (0x11bU & (0U-((a >> 7) & 1U)))) & 0xffU;
+    b>>=1;
+  }
+  return(product);
 }
 
 static inline unsigned int ByteSubTransform(const unsigned int x,
@@ -281,7 +279,7 @@ static void FinalizeRoundKey(const unsigned int *ciphertext,
   /*
     Reset registers.
   */
-  value=0;
+  SecureWipe(&value,sizeof(value));
 }
 
 static void InitializeRoundKey(const unsigned char *ciphertext,
@@ -308,7 +306,7 @@ static void InitializeRoundKey(const unsigned char *ciphertext,
   /*
     Reset registers.
   */
-  value=0;
+  SecureWipe(&value,sizeof(value));
 }
 
 static inline unsigned int RotateLeft(const unsigned int x)
@@ -421,6 +419,12 @@ WizardExport void DecipherAESBlock(AESInfo *aes_info,
   /*
     Decipher one block.
   */
+  WizardAssert(CipherDomain,aes_info != (AESInfo *) NULL);
+  WizardAssert(CipherDomain,aes_info->signature == WizardSignature);
+  WizardAssert(CipherDomain,(aes_info->rounds >= 10) &&
+    (aes_info->rounds <= 14));
+  WizardAssert(CipherDomain,ciphertext != (const unsigned char *) NULL);
+  WizardAssert(CipherDomain,plaintext != (unsigned char *) NULL);
   (void) memset(text,0,sizeof(text));
   InitializeRoundKey(ciphertext,aes_info->decipher_key+4*aes_info->rounds,text);
   for (i=aes_info->rounds-1; i > 0;  i--)
@@ -445,9 +449,9 @@ WizardExport void DecipherAESBlock(AESInfo *aes_info,
   /*
     Reset registers.
   */
-  alpha=0;
-  (void) ResetWizardMemory(key,0,sizeof(key));
-  (void) ResetWizardMemory(text,0,sizeof(text));
+  SecureWipe(&alpha,sizeof(alpha));
+  SecureWipe(key,sizeof(key));
+  SecureWipe(text,sizeof(text));
 }
 
 /*
@@ -478,13 +482,25 @@ WizardExport AESInfo *DestroyAESInfo(AESInfo *aes_info)
   WizardAssert(CipherDomain,aes_info != (AESInfo *) NULL);
   WizardAssert(CipherDomain,aes_info->signature == WizardSignature);
   if (aes_info->decipher_key != (unsigned int *) NULL)
-    aes_info->decipher_key=(unsigned int *)
-      RelinquishWizardMemory(aes_info->decipher_key);
+    {
+      SecureWipe(aes_info->decipher_key,AESRoundKeyWords*
+        sizeof(*aes_info->decipher_key));
+      aes_info->decipher_key=(unsigned int *)
+        RelinquishWizardMemory(aes_info->decipher_key);
+    }
   if (aes_info->encipher_key != (unsigned int *) NULL)
-    aes_info->encipher_key=(unsigned int *)
-      RelinquishWizardMemory(aes_info->encipher_key);
+    {
+      SecureWipe(aes_info->encipher_key,AESRoundKeyWords*
+        sizeof(*aes_info->encipher_key));
+      aes_info->encipher_key=(unsigned int *)
+        RelinquishWizardMemory(aes_info->encipher_key);
+    }
   if (aes_info->key != (StringInfo *) NULL)
-    aes_info->key=DestroyStringInfo(aes_info->key);
+    {
+      SecureWipe(GetStringInfoDatum(aes_info->key),
+        GetStringInfoLength(aes_info->key));
+      aes_info->key=DestroyStringInfo(aes_info->key);
+    }
   aes_info->signature=(~WizardSignature);
   aes_info=(AESInfo *) RelinquishWizardMemory(aes_info);
   return(aes_info);
@@ -506,7 +522,7 @@ WizardExport AESInfo *DestroyAESInfo(AESInfo *aes_info)
 %
 %  The format of the EncipherAESBlock method is:
 %
-%      void EncipherAES(AESInfo *aes_info,const unsigned char *plaintext,
+%      void EncipherAESBlock(AESInfo *aes_info,const unsigned char *plaintext,
 %        unsigned char *ciphertext)
 %
 %  A description of each parameter follows:
@@ -599,6 +615,12 @@ WizardExport void EncipherAESBlock(AESInfo *aes_info,
   /*
     Encipher one block.
   */
+  WizardAssert(CipherDomain,aes_info != (AESInfo *) NULL);
+  WizardAssert(CipherDomain,aes_info->signature == WizardSignature);
+  WizardAssert(CipherDomain,(aes_info->rounds >= 10) &&
+    (aes_info->rounds <= 14));
+  WizardAssert(CipherDomain,plaintext != (const unsigned char *) NULL);
+  WizardAssert(CipherDomain,ciphertext != (unsigned char *) NULL);
   (void) memset(text,0,sizeof(text));
   InitializeRoundKey(plaintext,aes_info->encipher_key,text);
   for (i=1; i < aes_info->rounds; i++)
@@ -623,9 +645,9 @@ WizardExport void EncipherAESBlock(AESInfo *aes_info,
   /*
     Reset registers.
   */
-  alpha=0;
-  (void) ResetWizardMemory(key,0,sizeof(key));
-  (void) ResetWizardMemory(text,0,sizeof(text));
+  SecureWipe(&alpha,sizeof(alpha));
+  SecureWipe(key,sizeof(key));
+  SecureWipe(text,sizeof(text));
 }
 
 /*
@@ -643,7 +665,7 @@ WizardExport void EncipherAESBlock(AESInfo *aes_info,
 %
 %  The format of the GetAESBlocksize method is:
 %
-%      unsigned int *GetAESBlocksize(const AESInfo *aes_info)
+%      unsigned int GetAESBlocksize(const AESInfo *aes_info)
 %
 %  A description of each parameter follows:
 %
@@ -669,13 +691,15 @@ WizardExport unsigned int GetAESBlocksize(const AESInfo *aes_info)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  SetAESKey() sets the key for the AES cipher.  The key length is specified
-%  in bits.  Valid values are 128, 192, or 256 requiring a key buffer length
-%  in bytes of 16, 24, and 32 respectively.
+%  SetAESKey() sets the key for the AES cipher.  The variant is selected from
+%  the key length in bytes: 32 or more selects AES-256 (the first 32 bytes are
+%  used), 24 to 31 selects AES-192 (the first 24 bytes are used), and anything
+%  shorter selects AES-128 (the first 16 bytes are used, shorter keys are zero
+%  padded).  Use exactly 16, 24, or 32 byte keys.
 %
 %  The format of the SetAESKey method is:
 %
-%      SetAESKey(AESInfo *aes_info,const StringInfo *key)
+%      void SetAESKey(AESInfo *aes_info,const StringInfo *key)
 %
 %  A description of each parameter follows:
 %
@@ -722,7 +746,7 @@ static inline unsigned int RotateRight(const unsigned int x)
 WizardExport void SetAESKey(AESInfo *aes_info,const StringInfo *key)
 {
   ssize_t
-    bytes,
+    words,
     n;
 
    ssize_t
@@ -768,8 +792,8 @@ WizardExport void SetAESKey(AESInfo *aes_info,const StringInfo *key)
       ((unsigned int) datum[4*i+2] << 16) |
       ((unsigned int) datum[4*i+3] << 24);
   beta=1;
-  bytes=(AESBlocksize/4)*(aes_info->rounds+1);
-  for (i=n; i < bytes; i++)
+  words=(AESBlocksize/4)*(aes_info->rounds+1);
+  for (i=n; i < words; i++)
   {
     alpha=aes_info->encipher_key[i-1];
     if ((i % n) == 0)
@@ -788,15 +812,15 @@ WizardExport void SetAESKey(AESInfo *aes_info,const StringInfo *key)
   for (i=0; i < 4; i++)
   {
     aes_info->decipher_key[i]=aes_info->encipher_key[i];
-    aes_info->decipher_key[bytes-4+i]=aes_info->encipher_key[bytes-4+i];
+    aes_info->decipher_key[words-4+i]=aes_info->encipher_key[words-4+i];
   }
-  for (i=4; i < (bytes-4); i+=4)
+  for (i=4; i < (words-4); i+=4)
     InverseAddRoundKey(aes_info->encipher_key+i,aes_info->decipher_key+i);
   /*
     Reset registers.
   */
   datum=GetStringInfoDatum(aes_info->key);
-  (void) ResetWizardMemory(datum,0,GetStringInfoLength(aes_info->key));
-  alpha=0;
-  beta=0;
+  SecureWipe(datum,GetStringInfoLength(aes_info->key));
+  SecureWipe(&alpha,sizeof(alpha));
+  SecureWipe(&beta,sizeof(beta));
 }
