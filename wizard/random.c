@@ -66,6 +66,7 @@
 #define RandomEntropyLevel  9
 #define RandomFilename  "reservoir.xdm"
 #define RandomFiletype  "random"
+#define RandomMaxReservoirLength  1024  /* sanity bound on file contents */
 #define RandomProtocolMajorVersion  1
 #define RandomProtocolMinorVersion  1
 
@@ -115,8 +116,10 @@ struct _RandomInfo
 #define environ (*_NSGetEnviron())
 #endif
 
+#if !defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT)
 extern char
   **environ;
+#endif
 
 /*
   Global declarations.
@@ -155,7 +158,7 @@ static StringInfo
 %
 %  The format of the AcquireRandomInfo method is:
 %
-%      RandomInfo *AcquireRandomInfo(const RandomType hash)
+%      RandomInfo *AcquireRandomInfo(const HashType hash)
 %
 %  A description of each parameter follows:
 %
@@ -189,7 +192,7 @@ WizardExport RandomInfo *AcquireRandomInfo(const HashType hash)
   random_info->reservoir=AcquireStringInfo(GetHMACDigestsize(
     random_info->hmac_info));
   ResetStringInfo(random_info->reservoir);
-  random_info->normalize=(double) (1.0/(WizardULLConstant(~0) >> 11));
+  random_info->normalize=(double) (1.0/9007199254740992.0);  /* 2^-53 */
   random_info->seed[0]=WizardULLConstant(0x76e15d3efefdcbbf);
   random_info->seed[1]=WizardULLConstant(0xc5004e441c522fb3);
   random_info->seed[2]=WizardULLConstant(0x77710069854ee241);
@@ -293,12 +296,18 @@ WizardExport RandomInfo *DestroyRandomInfo(RandomInfo *random_info)
   WizardAssert(CipherDomain,random_info->signature == WizardSignature);
   LockSemaphoreInfo(random_info->semaphore);
   if (random_info->reservoir != (StringInfo *) NULL)
-    random_info->reservoir=DestroyStringInfo(random_info->reservoir);
+    {
+      ResetStringInfo(random_info->reservoir);
+      random_info->reservoir=DestroyStringInfo(random_info->reservoir);
+    }
   if (random_info->nonce != (StringInfo *) NULL)
-    random_info->nonce=DestroyStringInfo(random_info->nonce);
+    {
+      ResetStringInfo(random_info->nonce);
+      random_info->nonce=DestroyStringInfo(random_info->nonce);
+    }
   if (random_info->hmac_info != (HMACInfo *) NULL)
     random_info->hmac_info=DestroyHMACInfo(random_info->hmac_info);
-  (void) memset(random_info->seed,0,sizeof(*random_info->seed));
+  (void) memset(random_info->seed,0,sizeof(random_info->seed));
   random_info->signature=(~WizardSignature);
   UnlockSemaphoreInfo(random_info->semaphore);
   RelinquishSemaphoreInfo(&random_info->semaphore);
@@ -343,16 +352,20 @@ static ssize_t ReadRandom(int file,unsigned char *source,size_t length)
     count;
 
   offset=0;
-  for (q=source; length != 0; length-=count)
+  for (q=source; length != 0; length-=(size_t) count)
   {
     count=(ssize_t) read(file,q,length);
-    if (count <= 0)
+    if (count < 0)
       {
-        count=0;
         if (errno == EINTR)
-          continue;
+          {
+            count=0;
+            continue;
+          }
         return(-1);
       }
+    if (count == 0)
+      break;  /* unexpected EOF: return the short read */
     q+=count;
     offset+=count;
   }
@@ -385,21 +398,24 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
   if (entropy == (StringInfo *) NULL)
     entropy=AcquireStringInfo(0);
   LockSemaphoreInfo(random_info->semaphore);
+  chaos=AcquireStringInfo(sizeof(unsigned char *));
 #if defined(WIZARDSTOOLKIT_HAVE_GETENTROPY)
   {
     int
       status;
 
-    SetStringInfoLength(entropy,MaxEntropyExtent);
-    status=getentropy(GetStringInfoDatum(entropy),MaxEntropyExtent);
+    SetStringInfoLength(chaos,MaxEntropyExtent);
+    status=getentropy(GetStringInfoDatum(chaos),MaxEntropyExtent);
     if (status == 0)
       {
+        ConcatenateStringInfo(entropy,chaos);
+        chaos=DestroyStringInfo(chaos);
         UnlockSemaphoreInfo(random_info->semaphore);
         return(entropy);
       }
+    SetStringInfoLength(chaos,sizeof(unsigned char *));
   }
 #endif
-  chaos=AcquireStringInfo(sizeof(unsigned char *));
   SetStringInfoDatum(chaos,(unsigned char *) &entropy);
   ConcatenateStringInfo(entropy,chaos);
   SetStringInfoDatum(chaos,(unsigned char *) entropy);
@@ -432,6 +448,7 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
       {
         SetStringInfoLength(chaos,sizeof(usage));
         SetStringInfoDatum(chaos,(unsigned char *) &usage);
+        ConcatenateStringInfo(entropy,chaos);
       }
   }
 #endif
@@ -495,7 +512,7 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
       status;
 
     /*
-      Not crytographically strong but better than nothing.
+      Not cryptographically strong but better than nothing.
     */
     seconds=NTElapsedTime()+NTUserTime();
     SetStringInfoLength(chaos,sizeof(seconds));
@@ -515,7 +532,8 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
     if (status == WizardFalse)
       (void) ThrowWizardException(exception,GetWizardModule(),RandomError,
         "unable to gather random data: %s",strerror(errno));
-    ConcatenateStringInfo(entropy,chaos);
+    else
+      ConcatenateStringInfo(entropy,chaos);
   }
 #else
   {
@@ -532,7 +550,7 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
       *device;
 
     /*
-      Not crytographically strong but better than nothing.
+      Not cryptographically strong but better than nothing.
     */
     if (environ != (char **) NULL)
       {
@@ -540,7 +558,7 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
           i;
 
         /*
-          Squeeze some entropy from the sometimes unpredicatble environment.
+          Squeeze some entropy from the sometimes unpredictable environment.
         */
         for (i=0; environ[i] != (char *) NULL; i++)
         {
@@ -555,7 +573,6 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
       ThrowFatalException(RandomFatalError,"random device error `%s'");
     device=DestroyStringInfo(device);
     file=open_utf8(filename,O_RDONLY | O_BINARY,0);
-    filename=DestroyString(filename);
     if (file != -1)
       {
         SetStringInfoLength(chaos,MaxEntropyExtent);
@@ -563,9 +580,13 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
         if (close(file) == -1)
           (void) ThrowWizardException(exception,GetWizardModule(),RandomError,
             "unable to close file `%s': %s",filename,strerror(errno));
-        SetStringInfoLength(chaos,(size_t) count);
-        ConcatenateStringInfo(entropy,chaos);
+        if (count > 0)
+          {
+            SetStringInfoLength(chaos,(size_t) count);
+            ConcatenateStringInfo(entropy,chaos);
+          }
       }
+    filename=DestroyString(filename);
     if (gather_true_random != WizardFalse)
       {
         /*
@@ -577,9 +598,9 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
           ThrowFatalException(RandomFatalError,"random device error `%s'");
         device=DestroyStringInfo(device);
         file=open_utf8(filename,O_RDONLY | O_BINARY,0);
-        filename=DestroyString(filename);
         if (file == -1)
           {
+            filename=DestroyString(filename);
             filename=AcquireString("/dev/srandom");
             device=StringToStringInfo(filename);
             if (GetStringInfoCRC(device) != (WizardSizeType)
@@ -596,9 +617,13 @@ static StringInfo *GenerateEntropicChaos(RandomInfo *random_info,
               (void) ThrowWizardException(exception,GetWizardModule(),
                 RandomError,"unable to close file `%s': %s",filename,
                 strerror(errno));
-            SetStringInfoLength(chaos,(size_t) count);
-            ConcatenateStringInfo(entropy,chaos);
+            if (count > 0)
+              {
+                SetStringInfoLength(chaos,(size_t) count);
+                ConcatenateStringInfo(entropy,chaos);
+              }
           }
+        filename=DestroyString(filename);
       }
   }
 #endif
@@ -668,6 +693,10 @@ static StringInfo *GetEntropyFromReservoir(RandomInfo *random_info,
   size_t
     length;
 
+  unsigned short
+    protocol_major,
+    protocol_minor;
+
   WizardSizeType
     crc;
 
@@ -689,9 +718,11 @@ static StringInfo *GetEntropyFromReservoir(RandomInfo *random_info,
     GetStringInfoLength(target));
   if ((status == WizardFalse) || (CompareStringInfo(target,magick) != 0))
     {
-      file_info=DestroyFileInfo(file_info,exception);
+      magick=DestroyStringInfo(magick);
+      target=DestroyStringInfo(target);
       (void) ThrowWizardException(exception,GetWizardModule(),RandomError,
         "corrupt random reservoir file `%s'",GetFilePath(file_info));
+      file_info=DestroyFileInfo(file_info,exception);
       UnlockSemaphoreInfo(random_info->semaphore);
       return((StringInfo *) NULL);
     }
@@ -706,17 +737,24 @@ static StringInfo *GetEntropyFromReservoir(RandomInfo *random_info,
     {
       filetype=DestroyStringInfo(filetype);
       target=DestroyStringInfo(target);
-      file_info=DestroyFileInfo(file_info,exception);
       (void) ThrowWizardException(exception,GetWizardModule(),RandomError,
         "corrupt random reservoir file `%s'",GetFilePath(file_info));
+      file_info=DestroyFileInfo(file_info,exception);
       UnlockSemaphoreInfo(random_info->semaphore);
       return((StringInfo *) NULL);
     }
   filetype=DestroyStringInfo(filetype);
   target=DestroyStringInfo(target);
-  status&=ReadFile16Bits(file_info,&random_info->protocol_major);
-  status&=ReadFile16Bits(file_info,&random_info->protocol_minor);
-  if ((random_info->protocol_major != 1) || (random_info->protocol_minor != 0))
+  /*
+    Read the on-disk protocol version into locals: it describes the file, not
+    the in-memory state, and must not overwrite the version we write back.
+  */
+  protocol_major=0;
+  protocol_minor=0;
+  status&=ReadFile16Bits(file_info,&protocol_major);
+  status&=ReadFile16Bits(file_info,&protocol_minor);
+  if ((status != WizardFalse) &&
+      (protocol_major == RandomProtocolMajorVersion) && (protocol_minor != 0))
     {
       WizardSizeType
         timestamp;
@@ -724,12 +762,15 @@ static StringInfo *GetEntropyFromReservoir(RandomInfo *random_info,
       status&=ReadFile64Bits(file_info,&timestamp);
       random_info->timestamp=(time_t) timestamp;
     }
+  length=0;
   status&=ReadFile32Bits(file_info,&length);
-  if (status == WizardFalse)
+  if ((status == WizardFalse) ||
+      (protocol_major != RandomProtocolMajorVersion) || (length == 0) ||
+      (length > RandomMaxReservoirLength))
     {
-      file_info=DestroyFileInfo(file_info,exception);
       (void) ThrowWizardException(exception,GetWizardModule(),RandomError,
         "corrupt random reservoir file `%s'",GetFilePath(file_info));
+      file_info=DestroyFileInfo(file_info,exception);
       UnlockSemaphoreInfo(random_info->semaphore);
       return((StringInfo *) NULL);
     }
@@ -769,7 +810,7 @@ static StringInfo *GetEntropyFromReservoir(RandomInfo *random_info,
 %
 %  The format of the GetPseudoRandomValue method is:
 %
-%      double GetPseudoRandomValue(RandomInfo *randon_info)
+%      double GetPseudoRandomValue(RandomInfo *random_info)
 %
 %  A description of each parameter follows:
 %
@@ -840,7 +881,7 @@ WizardExport StringInfo *GetRandomKey(RandomInfo *random_info,
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  GetRandomSecretKey() returns the random secet key.
+%  GetRandomSecretKey() returns the random secret key.
 %
 %  The format of the GetRandomSecretKey method is:
 %
@@ -866,27 +907,27 @@ WizardExport unsigned long GetRandomSecretKey(const RandomInfo *random_info)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  GetRandomValue() return a non-negative double-precision floating-point
-%  value uniformly distributed over the interval [0.0, 1.0) with a 2 to the
-%  128th-1 period (not cryptographically strong).
+%  GetRandomValue() returns a non-negative double-precision floating-point
+%  value uniformly distributed over the interval [0.0, 1.0) with 53 bits of
+%  resolution.  The value is drawn from the HMAC-based random reservoir.
 %
 %  The format of the GetRandomValue method is:
 %
-%      double GetRandomValue(void)
+%      double GetRandomValue(RandomInfo *random_info)
+%
+%  A description of each parameter follows:
+%
+%    o random_info: the random info.
 %
 */
 WizardExport double GetRandomValue(RandomInfo *random_info)
 {
-  unsigned long
-    key,
-    range;
+  WizardSizeType
+    key;
 
-  range=(~0UL);
-  do
-  {
-    SetRandomKey(random_info,sizeof(key),(unsigned char *) &key);
-  } while (key == range);
-  return((double) key/range);
+  WizardAssert(CipherDomain,random_info != (RandomInfo *) NULL);
+  SetRandomKey(random_info,sizeof(key),(unsigned char *) &key);
+  return((double) (key >> 11)*(1.0/9007199254740992.0));
 }
 
 /*
@@ -950,7 +991,7 @@ WizardExport void RandomComponentTerminus(void)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  SaveEntropyToReservoir() saves entropy to the reservior on disk.
+%  SaveEntropyToReservoir() saves entropy to the reservoir on disk.
 %
 %  The format of the SaveEntropyToReservoir method is:
 %
@@ -1012,7 +1053,7 @@ static WizardBooleanType SaveEntropyToReservoir(RandomInfo *random_info,
     random_info->hmac_info)));
   if (status == WizardFalse)
     (void) ThrowWizardException(exception,GetWizardModule(),RandomError,
-      "unable to write random reservior `%s': %s",GetFilePath(file_info),
+      "unable to write random reservoir `%s': %s",GetFilePath(file_info),
       strerror(errno));
   file_info=DestroyFileInfo(file_info,exception);
   UnlockSemaphoreInfo(random_info->semaphore);
@@ -1083,6 +1124,7 @@ WizardExport void SetRandomKey(RandomInfo *random_info,const size_t length,
   WizardAssert(CipherDomain,random_info != (RandomInfo *) NULL);
   if (length == 0)
     return;
+  WizardAssert(CipherDomain,key != (unsigned char *) NULL);
   LockSemaphoreInfo(random_info->semaphore);
   i=length;
   hmac_info=random_info->hmac_info;
