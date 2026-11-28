@@ -160,6 +160,10 @@ WizardExport WizardBooleanType AddValueToSplayTree(
   NodeInfo
     *node;
 
+  assert(splay_tree != (SplayTreeInfo *) NULL);
+  assert(splay_tree->signature == WizardSignature);
+  if (IsEventLogging() != WizardFalse)
+    (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   LockSemaphoreInfo(splay_tree->semaphore);
   SplaySplayTree(splay_tree,key);
   compare=0;
@@ -185,7 +189,8 @@ WizardExport WizardBooleanType AddValueToSplayTree(
               splay_tree->root->key=(void *) key;
             }
           if ((splay_tree->relinquish_value != (void *(*)(void *)) NULL) &&
-              (splay_tree->root->value != (void *) NULL))
+              (splay_tree->root->value != (void *) NULL) &&
+              (splay_tree->root->value != value))
             splay_tree->root->value=splay_tree->relinquish_value(
               splay_tree->root->value);
           splay_tree->root->value=(void *) value;
@@ -241,13 +246,11 @@ WizardExport WizardBooleanType AddValueToSplayTree(
 %
 %  The format of the BalanceSplayTree method is:
 %
-%      void *BalanceSplayTree(SplayTreeInfo *splay_tree,const void *key)
+%      static void BalanceSplayTree(SplayTreeInfo *splay_tree)
 %
 %  A description of each parameter follows:
 %
 %    o splay_tree: the splay-tree info.
-%
-%    o key: the key.
 %
 */
 
@@ -354,11 +357,15 @@ WizardExport SplayTreeInfo *CloneSplayTree(SplayTreeInfo *splay_tree,
   void *(*clone_key)(void *),void *(*clone_value)(void *))
 {
   NodeInfo
-    *next,
     *node;
 
   SplayTreeInfo
     *clone_tree;
+
+  void
+    *key,
+    *next,
+    *value;
 
   assert(splay_tree != (SplayTreeInfo *) NULL);
   assert(splay_tree->signature == WizardSignature);
@@ -372,19 +379,25 @@ WizardExport SplayTreeInfo *CloneSplayTree(SplayTreeInfo *splay_tree,
       UnlockSemaphoreInfo(splay_tree->semaphore);
       return(clone_tree);
     }
-  next=(NodeInfo *) GetFirstSplayTreeNode(splay_tree);
-  while (next != (NodeInfo *) NULL)
+  next=GetFirstSplayTreeNode(splay_tree);
+  while (next != (void *) NULL)
   {
     SplaySplayTree(splay_tree,next);
-    (void) AddValueToSplayTree(clone_tree,clone_key(splay_tree->root->key),
-      clone_value(splay_tree->root->value));
-    next=(NodeInfo *) NULL;
+    key=splay_tree->root->key;
+    value=splay_tree->root->value;
+    if (clone_key != (void *(*)(void *)) NULL)
+      key=clone_key(key);
+    if ((clone_value != (void *(*)(void *)) NULL) && (value != (void *) NULL))
+      value=clone_value(value);
+    if (AddValueToSplayTree(clone_tree,key,value) == WizardFalse)
+      ThrowWizardFatalError(CacheDomain,MemoryError);
+    next=(void *) NULL;
     node=splay_tree->root->right;
     if (node != (NodeInfo *) NULL)
       {
         while (node->left != (NodeInfo *) NULL)
           node=node->left;
-        next=(NodeInfo *) node->key;
+        next=node->key;
       }
   }
   UnlockSemaphoreInfo(splay_tree->semaphore);
@@ -402,8 +415,10 @@ WizardExport SplayTreeInfo *CloneSplayTree(SplayTreeInfo *splay_tree,
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  CompareSplayTreeString() method finds a node in a splay-tree based on the
-%  contents of a string.
+%  CompareSplayTreeString() compares two strings.  It is suitable as the compare
+%  method of a splay-tree whose keys are strings.  It returns a value less
+%  than, equal to, or greater than zero as target is found to be less than,
+%  equal to, or greater than source.
 %
 %  The format of the CompareSplayTreeString method is:
 %
@@ -438,8 +453,9 @@ WizardExport int CompareSplayTreeString(const void *target,const void *source)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  CompareSplayTreeStringInfo() finds a node in a splay-tree based on the
-%  contents of a string.
+%  CompareSplayTreeStringInfo() compares two StringInfo structures.  It is
+%  suitable as the compare method of a splay-tree whose keys are StringInfo
+%  structures.
 %
 %  The format of the CompareSplayTreeStringInfo method is:
 %
@@ -447,9 +463,9 @@ WizardExport int CompareSplayTreeString(const void *target,const void *source)
 %
 %  A description of each parameter follows:
 %
-%    o target: the target string.
+%    o target: the target string info.
 %
-%    o source: the source string.
+%    o source: the source string info.
 %
 */
 WizardExport int CompareSplayTreeStringInfo(const void *target,
@@ -535,8 +551,10 @@ WizardExport WizardBooleanType DeleteNodeByValueFromSplayTree(
   SplayTreeInfo *splay_tree,const void *value)
 {
   NodeInfo
-    *next,
     *node;
+
+  void
+    *next;
 
   assert(splay_tree != (SplayTreeInfo *) NULL);
   assert(splay_tree->signature == WizardSignature);
@@ -548,17 +566,17 @@ WizardExport WizardBooleanType DeleteNodeByValueFromSplayTree(
       UnlockSemaphoreInfo(splay_tree->semaphore);
       return(WizardFalse);
     }
-  next=(NodeInfo *) GetFirstSplayTreeNode(splay_tree);
-  while (next != (NodeInfo *) NULL)
+  next=GetFirstSplayTreeNode(splay_tree);
+  while (next != (void *) NULL)
   {
     SplaySplayTree(splay_tree,next);
-    next=(NodeInfo *) NULL;
+    next=(void *) NULL;
     node=splay_tree->root->right;
     if (node != (NodeInfo *) NULL)
       {
         while (node->left != (NodeInfo *) NULL)
           node=node->left;
-        next=(NodeInfo *) node->key;
+        next=node->key;
       }
     if (splay_tree->root->value == value)
       {
@@ -640,9 +658,12 @@ WizardExport WizardBooleanType DeleteNodeFromSplayTree(
   assert(splay_tree->signature == WizardSignature);
   if (IsEventLogging() != WizardFalse)
     (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  if (splay_tree->root == (NodeInfo *) NULL)
-    return(WizardFalse);
   LockSemaphoreInfo(splay_tree->semaphore);
+  if (splay_tree->root == (NodeInfo *) NULL)
+    {
+      UnlockSemaphoreInfo(splay_tree->semaphore);
+      return(WizardFalse);
+    }
   SplaySplayTree(splay_tree,key);
   splay_tree->key=(void *) NULL;
   if (splay_tree->compare != (int (*)(const void *,const void *)) NULL)
@@ -689,14 +710,17 @@ WizardExport WizardBooleanType DeleteNodeFromSplayTree(
 %    o splay_tree: the splay tree.
 %
 */
-WizardExport SplayTreeInfo *DestroySplayTree(SplayTreeInfo *splay_tree)
+static void RelinquishSplayTreeNodes(SplayTreeInfo *splay_tree)
 {
   NodeInfo
     *active,
     *node,
     *pend;
 
-  LockSemaphoreInfo(splay_tree->semaphore);
+  /*
+    Free every node, relinquishing keys and values as configured.  The caller
+    holds the tree semaphore and resets the tree state.
+  */
   if (splay_tree->root != (NodeInfo *) NULL)
     {
       if ((splay_tree->relinquish_value != (void *(*)(void *)) NULL) &&
@@ -743,6 +767,18 @@ WizardExport SplayTreeInfo *DestroySplayTree(SplayTreeInfo *splay_tree)
         }
       }
     }
+}
+
+WizardExport SplayTreeInfo *DestroySplayTree(SplayTreeInfo *splay_tree)
+{
+  assert(splay_tree != (SplayTreeInfo *) NULL);
+  assert(splay_tree->signature == WizardSignature);
+  if (IsEventLogging() != WizardFalse)
+    (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
+  LockSemaphoreInfo(splay_tree->semaphore);
+  RelinquishSplayTreeNodes(splay_tree);
+  splay_tree->root=(NodeInfo *) NULL;
+  splay_tree->nodes=0;
   splay_tree->signature=(~WizardSignature);
   UnlockSemaphoreInfo(splay_tree->semaphore);
   RelinquishSemaphoreInfo(&splay_tree->semaphore);
@@ -770,8 +806,6 @@ WizardExport SplayTreeInfo *DestroySplayTree(SplayTreeInfo *splay_tree)
 %  A description of each parameter follows:
 %
 %    o splay_tree: the splay tree.
-%
-%    o key: the key.
 %
 */
 WizardExport const void *GetNextKeyInSplayTree(SplayTreeInfo *splay_tree)
@@ -828,8 +862,6 @@ WizardExport const void *GetNextKeyInSplayTree(SplayTreeInfo *splay_tree)
 %
 %    o splay_tree: the splay tree.
 %
-%    o key: the key.
-%
 */
 WizardExport const void *GetNextValueInSplayTree(SplayTreeInfo *splay_tree)
 {
@@ -884,8 +916,6 @@ WizardExport const void *GetNextValueInSplayTree(SplayTreeInfo *splay_tree)
 %  A description of each parameter follows:
 %
 %    o splay_tree: the splay tree.
-%
-%    o key: the key.
 %
 */
 WizardExport const void *GetRootValueFromSplayTree(SplayTreeInfo *splay_tree)
@@ -945,9 +975,12 @@ WizardExport const void *GetValueFromSplayTree(SplayTreeInfo *splay_tree,
   assert(splay_tree->signature == WizardSignature);
   if (IsEventLogging() != WizardFalse)
     (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  if (splay_tree->root == (NodeInfo *) NULL)
-    return((void *) NULL);
   LockSemaphoreInfo(splay_tree->semaphore);
+  if (splay_tree->root == (NodeInfo *) NULL)
+    {
+      UnlockSemaphoreInfo(splay_tree->semaphore);
+      return((void *) NULL);
+    }
   SplaySplayTree(splay_tree,key);
   if (splay_tree->compare != (int (*)(const void *,const void *)) NULL)
     compare=splay_tree->compare(splay_tree->root->key,key);
@@ -1012,7 +1045,7 @@ WizardExport size_t GetNumberOfNodesInSplayTree(const SplayTreeInfo *splay_tree)
 %  The format of the IterateOverSplayTree method is:
 %
 %      int IterateOverSplayTree(SplayTreeInfo *splay_tree,
-%        int (*method)(NodeInfo *,void *),const void *value)
+%        int (*method)(NodeInfo *,const void *),const void *value)
 %
 %  A description of each parameter follows:
 %
@@ -1204,31 +1237,34 @@ WizardExport void *RemoveNodeByValueFromSplayTree(SplayTreeInfo *splay_tree,
   const void *value)
 {
   NodeInfo
-    *next,
     *node;
 
   void
-    *key;
+    *key,
+    *next;
 
   assert(splay_tree != (SplayTreeInfo *) NULL);
   assert(splay_tree->signature == WizardSignature);
   if (IsEventLogging() != WizardFalse)
     (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   key=(void *) NULL;
-  if (splay_tree->root == (NodeInfo *) NULL)
-    return(key);
   LockSemaphoreInfo(splay_tree->semaphore);
-  next=(NodeInfo *) GetFirstSplayTreeNode(splay_tree);
-  while (next != (NodeInfo *) NULL)
+  if (splay_tree->root == (NodeInfo *) NULL)
+    {
+      UnlockSemaphoreInfo(splay_tree->semaphore);
+      return(key);
+    }
+  next=GetFirstSplayTreeNode(splay_tree);
+  while (next != (void *) NULL)
   {
     SplaySplayTree(splay_tree,next);
-    next=(NodeInfo *) NULL;
+    next=(void *) NULL;
     node=splay_tree->root->right;
     if (node != (NodeInfo *) NULL)
       {
         while (node->left != (NodeInfo *) NULL)
           node=node->left;
-        next=(NodeInfo *) node->key;
+        next=node->key;
       }
     if (splay_tree->root->value == value)
       {
@@ -1249,7 +1285,7 @@ WizardExport void *RemoveNodeByValueFromSplayTree(SplayTreeInfo *splay_tree,
         if (compare != 0)
           {
             UnlockSemaphoreInfo(splay_tree->semaphore);
-            return(key);
+            return((void *) NULL);
           }
         node=DetachRootFromSplayTree(splay_tree);
         if ((splay_tree->relinquish_value != (void *(*)(void *)) NULL) &&
@@ -1306,9 +1342,12 @@ WizardExport void *RemoveNodeFromSplayTree(SplayTreeInfo *splay_tree,
   if (IsEventLogging() != WizardFalse)
     (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   value=(void *) NULL;
-  if (splay_tree->root == (NodeInfo *) NULL)
-    return(value);
   LockSemaphoreInfo(splay_tree->semaphore);
+  if (splay_tree->root == (NodeInfo *) NULL)
+    {
+      UnlockSemaphoreInfo(splay_tree->semaphore);
+      return(value);
+    }
   SplaySplayTree(splay_tree,key);
   splay_tree->key=(void *) NULL;
   if (splay_tree->compare != (int (*)(const void *,const void *)) NULL)
@@ -1347,7 +1386,7 @@ WizardExport void *RemoveNodeFromSplayTree(SplayTreeInfo *splay_tree,
 %
 %  The format of the ResetSplayTree method is:
 %
-%      ResetSplayTree(SplayTreeInfo *splay_tree)
+%      void ResetSplayTree(SplayTreeInfo *splay_tree)
 %
 %  A description of each parameter follows:
 %
@@ -1356,62 +1395,12 @@ WizardExport void *RemoveNodeFromSplayTree(SplayTreeInfo *splay_tree,
 */
 WizardExport void ResetSplayTree(SplayTreeInfo *splay_tree)
 {
-  NodeInfo
-    *active,
-    *node,
-    *pend;
-
   assert(splay_tree != (SplayTreeInfo *) NULL);
   assert(splay_tree->signature == WizardSignature);
   if (IsEventLogging() != WizardFalse)
     (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   LockSemaphoreInfo(splay_tree->semaphore);
-  if (splay_tree->root != (NodeInfo *) NULL)
-    {
-      if ((splay_tree->relinquish_value != (void *(*)(void *)) NULL) &&
-          (splay_tree->root->value != (void *) NULL))
-        splay_tree->root->value=splay_tree->relinquish_value(
-          splay_tree->root->value);
-      if ((splay_tree->relinquish_key != (void *(*)(void *)) NULL) &&
-          (splay_tree->root->key != (void *) NULL))
-        splay_tree->root->key=splay_tree->relinquish_key(splay_tree->root->key);
-      splay_tree->root->key=(void *) NULL;
-      for (pend=splay_tree->root; pend != (NodeInfo *) NULL; )
-      {
-        active=pend;
-        for (pend=(NodeInfo *) NULL; active != (NodeInfo *) NULL; )
-        {
-          if (active->left != (NodeInfo *) NULL)
-            {
-              if ((splay_tree->relinquish_value != (void *(*)(void *)) NULL) &&
-                  (active->left->value != (void *) NULL))
-                active->left->value=splay_tree->relinquish_value(
-                  active->left->value);
-              if ((splay_tree->relinquish_key != (void *(*)(void *)) NULL) &&
-                  (active->left->key != (void *) NULL))
-                active->left->key=splay_tree->relinquish_key(active->left->key);
-              active->left->key=(void *) pend;
-              pend=active->left;
-            }
-          if (active->right != (NodeInfo *) NULL)
-            {
-              if ((splay_tree->relinquish_value != (void *(*)(void *)) NULL) &&
-                  (active->right->value != (void *) NULL))
-                active->right->value=splay_tree->relinquish_value(
-                  active->right->value);
-              if ((splay_tree->relinquish_key != (void *(*)(void *)) NULL) &&
-                  (active->right->key != (void *) NULL))
-                active->right->key=splay_tree->relinquish_key(
-                  active->right->key);
-              active->right->key=(void *) pend;
-              pend=active->right;
-            }
-          node=active;
-          active=(NodeInfo *) node->key;
-          node=(NodeInfo *) RelinquishWizardMemory(node);
-        }
-      }
-    }
+  RelinquishSplayTreeNodes(splay_tree);
   splay_tree->root=(NodeInfo *) NULL;
   splay_tree->key=(void *) NULL;
   splay_tree->next=(void *) NULL;
@@ -1437,7 +1426,7 @@ WizardExport void ResetSplayTree(SplayTreeInfo *splay_tree)
 %
 %  The format of the ResetSplayTreeIterator method is:
 %
-%      ResetSplayTreeIterator(SplayTreeInfo *splay_tree)
+%      void ResetSplayTreeIterator(SplayTreeInfo *splay_tree)
 %
 %  A description of each parameter follows:
 %
@@ -1470,8 +1459,7 @@ WizardExport void ResetSplayTreeIterator(SplayTreeInfo *splay_tree)
 %
 %  The format of the SplaySplayTree method is:
 %
-%      void SplaySplayTree(SplayTreeInfo *splay_tree,const void *key,
-%        NodeInfo **node,NodeInfo **parent,NodeInfo **grandparent)
+%      static void SplaySplayTree(SplayTreeInfo *splay_tree,const void *key)
 %
 %  A description of each parameter follows:
 %
@@ -1479,12 +1467,12 @@ WizardExport void ResetSplayTreeIterator(SplayTreeInfo *splay_tree)
 %
 %    o key: the key.
 %
-%    o node: the node.
-%
-%    o parent: the parent node.
-%
-%    o grandparent: the grandparent node.
-%
+*/
+
+/*
+  Splay() recursively descends toward key and rotates the matching node (or
+  the last node on the search path) up to the root.  When the search path
+  grows past MaxSplayTreeDepth it flags the tree for rebalancing instead.
 */
 
 static NodeInfo *Splay(SplayTreeInfo *splay_tree,const size_t depth,
