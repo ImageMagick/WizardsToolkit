@@ -489,7 +489,10 @@ WizardExport int EOFBlob(BlobInfo *blob_info)
     }
     case ZipStream:
     {
-      blob_info->eof=WizardFalse;
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
+      blob_info->eof=gzeof(blob_info->file_info.gzfile) != 0 ? WizardTrue :
+        WizardFalse;
+#endif
       break;
     }
     case BZipStream:
@@ -550,7 +553,7 @@ WizardExport void *FileToBlob(const char *filename,const size_t extent,
   int
     file;
 
-   size_t
+  size_t
     i;
 
   ssize_t
@@ -589,30 +592,40 @@ WizardExport void *FileToBlob(const char *filename,const size_t extent,
       struct stat
         file_info;
 
+      WizardBooleanType
+        read_failed;
+
       /*
         Stream is not seekable.
       */
       offset=(WizardOffsetType) lseek(file,0,SEEK_SET);
       quantum=(size_t) WizardMaxBufferExtent;
       if ((fstat(file,&file_info) == 0) && (file_info.st_size > 0))
-        quantum=Min((size_t) file_info.st_size,WizardMaxBufferExtent);
-      blob=(unsigned char *) AcquireQuantumMemory(quantum,sizeof(*blob));
+        quantum=WizardMin((size_t) file_info.st_size,WizardMaxBufferExtent);
+      read_failed=WizardFalse;
+      blob=(unsigned char *) AcquireQuantumMemory(quantum+1,sizeof(*blob));
       for (i=0; blob != (unsigned char *) NULL; i+=count)
       {
         count=read(file,blob+i,quantum);
         if (count <= 0)
           {
+            if ((count < 0) && (errno == EINTR))
+              {
+                count=0;
+                continue;
+              }
+            if (count < 0)
+              read_failed=WizardTrue;
             count=0;
-            if (errno != EINTR)
-              break;
+            break;
           }
-        if (~((size_t) i) < (quantum+1))
+        if (~((size_t) i) < ((size_t) count+quantum+1))
           {
             blob=(unsigned char *) RelinquishWizardMemory(blob);
             break;
           }
-        blob=(unsigned char *) ResizeQuantumMemory(blob,i+quantum+1,
-          sizeof(*blob));
+        blob=(unsigned char *) ResizeQuantumMemory(blob,i+(size_t) count+
+          quantum+1,sizeof(*blob));
         if ((size_t) (i+count) >= extent)
           break;
       }
@@ -625,18 +638,18 @@ WizardExport void *FileToBlob(const char *filename,const size_t extent,
             "memory allocation failed: `%s'",filename);
           return(NULL);
         }
-      if (count < 0)
+      if (read_failed != WizardFalse)
         {
           blob=(unsigned char *) RelinquishWizardMemory(blob);
-          (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+          (void) ThrowWizardException(exception,GetWizardModule(),BlobError,
             "unable to read blob: `%s'",filename);
           return(NULL);
         }
-      *length=Min(i+count,extent);
+      *length=WizardMin(i+count,extent);
       blob[*length]='\0';
       return(blob);
     }
-  *length=Min((size_t) offset,extent);
+  *length=WizardMin((size_t) offset,extent);
   blob=(unsigned char *) NULL;
   if (~(*length) >= (MaxCipherBlocksize-1))
     blob=(unsigned char *) AcquireQuantumMemory(*length+MaxCipherBlocksize,
@@ -663,23 +676,21 @@ WizardExport void *FileToBlob(const char *filename,const size_t extent,
     }
   else
     {
-       size_t
-        i;
-
-      ssize_t
-        count;
-
       if (lseek(file,0,SEEK_SET) < 0)
         (void) ThrowWizardException(exception,GetWizardModule(),BlobError,
           "unable to seek blob `%s': %s",filename,strerror(errno));
       for (i=0; i < *length; i+=count)
       {
-        count=read(file,blob+i,Min(*length-i,(size_t) SSIZE_MAX));
+        count=read(file,blob+i,WizardMin(*length-i,(size_t) SSIZE_MAX));
         if (count <= 0)
           {
+            if ((count < 0) && (errno == EINTR))
+              {
+                count=0;
+                continue;
+              }
             count=0;
-            if (errno != EINTR)
-              break;
+            break;
           }
       }
       if (i < *length)
@@ -789,6 +800,7 @@ WizardExport void GetBlobInfo(BlobInfo *blob_info)
 %
 */
 
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE) || defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
 static WizardBooleanType GetPathAttributes(const char *path,void *attributes)
 {
   WizardBooleanType
@@ -804,6 +816,7 @@ static WizardBooleanType GetPathAttributes(const char *path,void *attributes)
     WizardFalse;
   return(status);
 }
+#endif
 
 WizardExport WizardSizeType GetBlobSize(BlobInfo *blob_info)
 {
@@ -846,7 +859,7 @@ WizardExport WizardSizeType GetBlobSize(BlobInfo *blob_info)
     case ZipStream:
     case BZipStream:
     {
-#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE) || defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
       WizardBooleanType
         status;
 
@@ -946,7 +959,6 @@ WizardExport void *MapBlob(int file,const MapMode mode,
 #else
     return((unsigned char *) NULL);
 #endif
-  flags|=MAP_PRIVATE;
   switch (mode)
   {
     case ReadMode:
@@ -1019,6 +1031,17 @@ WizardExport void *MapBlob(int file,const MapMode mode,
 %
 %    o exception: return any errors or warnings in this structure.
 */
+/*
+  Release a BlobInfo that was never successfully opened (including its
+  semaphore, which GetBlobInfo() acquired).
+*/
+static BlobInfo *RelinquishBlobInfo(BlobInfo *blob_info)
+{
+  if (blob_info->semaphore != (SemaphoreInfo *) NULL)
+    RelinquishSemaphoreInfo(&blob_info->semaphore);
+  return((BlobInfo *) RelinquishWizardMemory(blob_info));
+}
+
 WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
   const WizardBooleanType compress,ExceptionInfo *exception)
 {
@@ -1068,16 +1091,16 @@ WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
   if (LocaleNCompare(filename,"fd:",3) == 0)
     {
       char
-        mode[WizardPathExtent];
+        fdmode[2];
 
-      *mode=(*type);
-      mode[1]='\0';
-      blob_info->file_info.file=fdopen((long) StringToLong(filename+3),mode);
+      *fdmode=(*type);
+      fdmode[1]='\0';
+      blob_info->file_info.file=fdopen((int) StringToLong(filename+3),fdmode);
       if (blob_info->file_info.file == (FILE *) NULL)
         {
           (void) ThrowWizardException(exception,GetWizardModule(),BlobError,
             "unable to open file `%s': %s",filename,strerror(errno));
-          blob_info=(BlobInfo *) RelinquishWizardMemory(blob_info);
+          blob_info=RelinquishBlobInfo(blob_info);
           return((BlobInfo *) NULL);
         }
 #if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT)
@@ -1092,7 +1115,7 @@ WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
   if (*filename == '|')
     {
       char
-        mode[WizardPathExtent];
+        pmode[2];
 
       /*
         Pipe blob_info to or from a system command.
@@ -1101,18 +1124,17 @@ WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
       if (*type == 'w')
         (void) signal(SIGPIPE,SIG_IGN);
 #endif
-      *mode=(*type);
-      mode[1]='\0';
-      blob_info->file_info.file=(FILE *) popen_utf8(filename+1,mode);
+      *pmode=(*type);
+      pmode[1]='\0';
+      blob_info->file_info.file=(FILE *) popen_utf8(filename+1,pmode);
       if (blob_info->file_info.file == (FILE *) NULL)
         {
           (void) ThrowWizardException(exception,GetWizardModule(),BlobError,
             "unable to open file `%s': %s",filename,strerror(errno));
-          blob_info=(BlobInfo *) RelinquishWizardMemory(blob_info);
+          blob_info=RelinquishBlobInfo(blob_info);
           return((BlobInfo *) NULL);
         }
       blob_info->type=PipeStream;
-      blob_info->exempt=WizardTrue;
       return(blob_info);
     }
 #endif
@@ -1126,11 +1148,11 @@ WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
         {
           (void) ThrowWizardException(exception,GetWizardModule(),BlobError,
             "unable to open file `%s': %s",filename,strerror(errno));
-          blob_info=(BlobInfo *) RelinquishWizardMemory(blob_info);
+          blob_info=RelinquishBlobInfo(blob_info);
           return((BlobInfo *) NULL);
         }
       blob_info->type=FileStream;
-      blob_info->exempt=WizardTrue;
+      blob_info->size=GetBlobSize(blob_info);
       return(blob_info);
     }
 #endif
@@ -1170,8 +1192,8 @@ WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
                 (void) fclose(blob_info->file_info.file);
               blob_info->file_info.file=(FILE *) NULL;
               blob_info->file_info.gzfile=gzopen(filename,"rb");
-              if (blob_info->file_info.gzfile != (gzFile) NULL)
-                blob_info->type=ZipStream;
+              blob_info->type=blob_info->file_info.gzfile != (gzFile) NULL ?
+                ZipStream : UndefinedStream;
             }
 #endif
 #if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
@@ -1182,8 +1204,8 @@ WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
                 (void) fclose(blob_info->file_info.file);
               blob_info->file_info.file=(FILE *) NULL;
               blob_info->file_info.bzfile=BZ2_bzopen(filename,"r");
-              if (blob_info->file_info.bzfile != (BZFILE *) NULL)
-                blob_info->type=BZipStream;
+              blob_info->type=blob_info->file_info.bzfile != (BZFILE *) NULL ?
+                BZipStream : UndefinedStream;
             }
 #endif
           length=(size_t) blob_info->properties.st_size;
@@ -1256,7 +1278,7 @@ WizardExport BlobInfo *OpenBlob(const char *filename,const BlobMode mode,
     {
       (void) ThrowWizardException(exception,GetWizardModule(),BlobError,
         "unable to open file `%s': %s",filename,strerror(errno));
-      blob_info=(BlobInfo *) RelinquishWizardMemory(blob_info);
+      blob_info=RelinquishBlobInfo(blob_info);
       return((BlobInfo *) NULL);
     }
   return(blob_info);
@@ -1305,7 +1327,6 @@ WizardExport ssize_t ReadBlob(BlobInfo *blob_info,const size_t length,
 
   assert(blob_info != (BlobInfo *) NULL);
   assert(blob_info->signature == WizardSignature);
-  assert(blob_info != (BlobInfo *) NULL);
   assert(blob_info->type != UndefinedStream);
   if (length == 0)
     return(0);
@@ -1567,6 +1588,7 @@ WizardExport ssize_t ReadBlobChunk(BlobInfo *blob_info,const size_t length,
   count=0;
   for (i=0; i < (ssize_t) length; i+=count)
   {
+    errno=0;
     count=ReadBlob(blob_info,(size_t) WizardMin(length-i,SSIZE_MAX),
       (unsigned char *) data+i);
     if (count <= 0)
@@ -1606,6 +1628,41 @@ WizardExport ssize_t ReadBlobChunk(BlobInfo *blob_info,const size_t length,
 %    o extent:  the blob maximum extent.
 %
 */
+static WizardBooleanType ExtendFile(FILE *file,const WizardSizeType extent)
+{
+  WizardOffsetType
+    position,
+    size;
+
+  /*
+    Grow the file to at least extent bytes without disturbing existing data or
+    the current stream position.  (fseek() returns 0/-1, not an offset.)
+  */
+  position=(WizardOffsetType) ftell(file);
+  if (position < 0)
+    return(WizardFalse);
+  if (fseek(file,0,SEEK_END) != 0)
+    return(WizardFalse);
+  size=(WizardOffsetType) ftell(file);
+  if (size < 0)
+    {
+      (void) fseek(file,(long) position,SEEK_SET);
+      return(WizardFalse);
+    }
+  if ((WizardSizeType) size < extent)
+    {
+      if ((fseek(file,(long) (extent-1),SEEK_SET) != 0) ||
+          (fwrite((const unsigned char *) "",1,1,file) != 1))
+        {
+          (void) fseek(file,(long) position,SEEK_SET);
+          return(WizardFalse);
+        }
+    }
+  if (fseek(file,(long) position,SEEK_SET) != 0)
+    return(WizardFalse);
+  return(WizardTrue);
+}
+
 WizardExport WizardBooleanType SetBlobExtent(BlobInfo *blob_info,
   const WizardSizeType extent)
 {
@@ -1622,27 +1679,9 @@ WizardExport WizardBooleanType SetBlobExtent(BlobInfo *blob_info,
     }
     case FileStream:
     {
-      ssize_t
-        count;
-
-      WizardOffsetType
-        offset;
-
       if (extent != (WizardSizeType) ((off_t) extent))
         return(WizardFalse);
-      offset=fseek(blob_info->file_info.file,0,SEEK_END);
-      if (offset < 0)
-        return(WizardFalse);
-      if ((WizardSizeType) offset >= extent)
-        break;
-      offset=fseek(blob_info->file_info.file,(WizardOffsetType) extent-1,
-        SEEK_SET);
-      if (offset < 0)
-        break;
-      count=(ssize_t) fwrite((const unsigned char *) "",1,1,
-        blob_info->file_info.file);
-      offset=fseek(blob_info->file_info.file,offset,SEEK_SET);
-      if (count != 1)
+      if (ExtendFile(blob_info->file_info.file,extent) == WizardFalse)
         return(WizardFalse);
       break;
     }
@@ -1660,33 +1699,29 @@ WizardExport WizardBooleanType SetBlobExtent(BlobInfo *blob_info,
         return(WizardFalse);
       if (blob_info->mapped != WizardFalse)
         {
-          ssize_t
-            count;
-
-          WizardOffsetType
-            offset;
-
-          (void) UnmapBlob(blob_info->data,blob_info->length);
-          RelinquishWizardResource(MapResource,blob_info->length);
+          /*
+            Check for a backing file before tearing down the mapping, and never
+            leave a dangling pointer to unmapped memory behind.
+          */
           if (blob_info->file_info.file == (FILE *) NULL)
             return(WizardFalse);
-          offset=fseek(blob_info->file_info.file,0,SEEK_END);
-          if (offset < 0)
-            return(WizardFalse);
-          if ((WizardSizeType) offset >= extent)
-            break;
-          offset=fseek(blob_info->file_info.file,(WizardOffsetType) extent-1,
-            SEEK_SET);
-          if (offset < 0)
-            return(WizardFalse);
-          count=(ssize_t) fwrite((const unsigned char *) "",1,1,
-            blob_info->file_info.file);
-          offset=fseek(blob_info->file_info.file,offset,SEEK_SET);
-          if (count != 1)
+          (void) UnmapBlob(blob_info->data,blob_info->length);
+          RelinquishWizardResource(MapResource,blob_info->length);
+          blob_info->data=(unsigned char *) NULL;
+          blob_info->mapped=WizardFalse;
+          blob_info->length=0;
+          blob_info->extent=0;
+          if (ExtendFile(blob_info->file_info.file,extent) == WizardFalse)
             return(WizardFalse);
           (void) AcquireWizardResource(MapResource,extent);
           blob_info->data=(unsigned char *) MapBlob(fileno(
             blob_info->file_info.file),WriteMode,0,(size_t) extent);
+          if (blob_info->data == (unsigned char *) NULL)
+            {
+              RelinquishWizardResource(MapResource,extent);
+              return(WizardFalse);
+            }
+          blob_info->mapped=WizardTrue;
           blob_info->extent=(size_t) extent;
           blob_info->length=(size_t) extent;
           (void) SyncBlob(blob_info);
@@ -1737,7 +1772,9 @@ WizardExport int SyncBlob(BlobInfo *blob_info)
 
   assert(blob_info != (BlobInfo *) NULL);
   assert(blob_info->signature == WizardSignature);
-  (void) LogWizardEvent(TraceEvent,GetWizardModule(),"%s",blob_info->filename);
+  if (blob_info->debug != WizardFalse)
+    (void) LogWizardEvent(TraceEvent,GetWizardModule(),"%s",
+      blob_info->filename);
   status=0;
   switch (blob_info->type)
   {
@@ -1800,7 +1837,9 @@ WizardExport WizardOffsetType TellBlob(const BlobInfo *blob_info)
   assert(blob_info != (BlobInfo *) NULL);
   assert(blob_info->signature == WizardSignature);
   assert(blob_info->type != UndefinedStream);
-  (void) LogWizardEvent(TraceEvent,GetWizardModule(),"%s",blob_info->filename);
+  if (blob_info->debug != WizardFalse)
+    (void) LogWizardEvent(TraceEvent,GetWizardModule(),"%s",
+      blob_info->filename);
   offset=(-1);
   switch (blob_info->type)
   {
@@ -2162,6 +2201,7 @@ WizardExport ssize_t WriteBlobChunk(BlobInfo *blob_info,const size_t length,
   count=0;
   for (i=0; i < (ssize_t) length; i+=count)
   {
+    errno=0;
     count=WriteBlob(blob_info,(size_t) WizardMin(length-i,SSIZE_MAX),
       (const unsigned char *) data+i);
     if (count <= 0)
