@@ -65,18 +65,18 @@ struct _SerpentInfo
 */
 #define Read32Bits(value,p) \
 { \
-  (value)=(*p++); \
-  (value)|=(*p++) << 8; \
-  (value)|=(*p++) << 16; \
-  (value)|=(*p++) << 24; \
+  (value)=(unsigned int) (*(p)++); \
+  (value)|=((unsigned int) (*(p)++)) << 8; \
+  (value)|=((unsigned int) (*(p)++)) << 16; \
+  (value)|=((unsigned int) (*(p)++)) << 24; \
 }
-#define SerpentBlocksize 32
+#define SerpentBlocksize 16
 #define Write32Bits(p,value) \
 { \
-  *p++=(unsigned char) (value); \
-  *p++=(unsigned char) ((value) >> 8); \
-  *p++=(unsigned char) ((value) >> 16); \
-  *p++=(unsigned char) ((value) >> 24); \
+  *(p)++=(unsigned char) (value); \
+  *(p)++=(unsigned char) ((value) >> 8); \
+  *(p)++=(unsigned char) ((value) >> 16); \
+  *(p)++=(unsigned char) ((value) >> 24); \
 }
 
 /*
@@ -129,7 +129,7 @@ WizardExport SerpentInfo *AcquireSerpentInfo(void)
 %  The format of the DecipherSerpentBlock method is:
 %
 %     void DecipherSerpentBlock(SerpentInfo *serpent_info,
-%       const unsigned char *ciphertext,unsigned char plaintext)
+%       const unsigned char *ciphertext,unsigned char *plaintext)
 %
 %  A description of each parameter follows:
 %
@@ -137,7 +137,7 @@ WizardExport SerpentInfo *AcquireSerpentInfo(void)
 %
 %    o ciphertext: The cipher text.
 %
-%    o plaintext: The plaint text.
+%    o plaintext: The plain text.
 %
 */
 
@@ -229,13 +229,13 @@ WizardExport void DecipherSerpentBlock(SerpentInfo *serpent_info,
   gamma^=crypt_key[4*(i)+2]; delta^=crypt_key[4*(i)+3]; \
 }
 
-   const unsigned char
+  const unsigned char
     *p;
 
-   unsigned char
+  unsigned char
     *q;
 
-   unsigned int
+  unsigned int
     *crypt_key;
 
   unsigned int
@@ -356,11 +356,26 @@ WizardExport void DecipherSerpentBlock(SerpentInfo *serpent_info,
 %    o serpent_info: The cipher context.
 %
 */
+
+static inline void WipeMemory(void *memory,const size_t length)
+{
+  volatile unsigned char
+    *p;
+
+  size_t
+    i;
+
+  p=(volatile unsigned char *) memory;
+  for (i=0; i < length; i++)
+    p[i]=0;
+}
+
 WizardExport SerpentInfo *DestroySerpentInfo(SerpentInfo *serpent_info)
 {
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,serpent_info != (SerpentInfo *) NULL);
   WizardAssert(CipherDomain,serpent_info->signature == WizardSignature);
+  WipeMemory(serpent_info->crypt_key,sizeof(serpent_info->crypt_key));
   serpent_info->signature=(~WizardSignature);
   serpent_info=(SerpentInfo *) RelinquishWizardMemory(serpent_info);
   return(serpent_info);
@@ -383,7 +398,7 @@ WizardExport SerpentInfo *DestroySerpentInfo(SerpentInfo *serpent_info)
 %  The format of the EncipherSerpentBlock method is:
 %
 %      void EncipherSerpentBlock(SerpentInfo *serpent_info,
-%        const unsigned char *plaintext,unsigned char ciphertext)
+%        const unsigned char *plaintext,unsigned char *ciphertext)
 %
 %  A description of each parameter follows:
 %
@@ -473,13 +488,13 @@ WizardExport void EncipherSerpentBlock(SerpentInfo *serpent_info,
   delta^=beta; epsilon|=alpha; epsilon^=beta; \
 }
 
-   const unsigned char
+  const unsigned char
     *p;
 
-   unsigned char
+  unsigned char
     *q;
 
-   unsigned int
+  unsigned int
     *crypt_key;
 
   unsigned int
@@ -563,7 +578,7 @@ WizardExport void EncipherSerpentBlock(SerpentInfo *serpent_info,
   EncipherK(delta,epsilon,beta,gamma,alpha,31);
   EncipherSbox7(delta,epsilon,beta,gamma,alpha);
   MixKey(alpha,beta,gamma,delta,32);
-  q=(unsigned char * ) ciphertext;
+  q=(unsigned char *) ciphertext;
   Write32Bits(q,alpha);
   Write32Bits(q,beta);
   Write32Bits(q,gamma);
@@ -593,7 +608,7 @@ WizardExport void EncipherSerpentBlock(SerpentInfo *serpent_info,
 %
 %  The format of the GetSerpentBlocksize method is:
 %
-%      unsigned int *GetSerpentBlocksize(const SerpentInfo *serpent_info)
+%      unsigned int GetSerpentBlocksize(const SerpentInfo *serpent_info)
 %
 %  A description of each parameter follows:
 %
@@ -620,12 +635,12 @@ WizardExport unsigned int GetSerpentBlocksize(const SerpentInfo *serpent_info)
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
 %  SetSerpentKey() sets the key for the Serpent cipher.  The key length is
-%  specified in bits.  Valid values are 128,192,or 256 requiring a key
-%  buffer length in bytes of 16,24,and 32 respectively.
+%  specified in bytes (at most 32; longer keys are truncated and shorter keys
+%  are padded per the Serpent specification).
 %
 %  The format of the SetSerpentKey method is:
 %
-%      SetSerpentKey(SerpentInfo *serpent_info,const StringInfo *key)
+%      void SetSerpentKey(SerpentInfo *serpent_info,const StringInfo *key)
 %
 %  A description of each parameter follows:
 %
@@ -653,13 +668,13 @@ WizardExport void SetSerpentKey(SerpentInfo *serpent_info,const StringInfo *key)
   crypt_key[(i)+2]=gamma; crypt_key[(i)+3]=delta; \
 }
 
-   size_t
+  size_t
     i;
 
-   unsigned char
+  unsigned char
     *p;
 
-   unsigned int
+  unsigned int
     *crypt_key;
 
   unsigned char
