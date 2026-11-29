@@ -10,7 +10,7 @@
 %          SSSSS  A   A  N   N  IIIII    T    IIIII  ZZZZZ  EEEEE             %
 %                                                                             %
 %                                                                             %
-%              Wizard's Toolkit Environment Sanitazion Methods                %
+%              Wizard's Toolkit Environment Sanitization Methods              %
 %                                                                             %
 %                             Software Design                                 %
 %                                 Cristy                                      %
@@ -41,6 +41,9 @@
 */
 #include "wizard/studio.h"
 #include "wizard/sanitize.h"
+#if defined(SANS)
+#include <sys/resource.h>
+#endif
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -69,11 +72,14 @@ WizardExport void SanitizeEnvironment(void)
       limit;
 
     /*
-      Prevent core dumps.
+      Prevent core dumps: a core file can leak keys, passphrases, and other
+      sensitive material held in process memory.  Lowering the hard limit as
+      well as the soft limit keeps the process from raising it again.  This
+      is best effort: the method is void, so a failure is deliberately ignored.
     */
     limit.rlim_cur=0;
     limit.rlim_max=0;
-    setrlimit(RLIMIT_CORE,&limit);
+    (void) setrlimit(RLIMIT_CORE,&limit);
   }
 #endif
 }
