@@ -60,6 +60,10 @@
 #endif
 
 #define _PATH_TTY "/dev/tty"
+
+#if !defined(O_NOCTTY)
+# define O_NOCTTY  0
+#endif
 
 /*
   Typedef declarations.
@@ -114,13 +118,31 @@ static volatile sig_atomic_t
 %        SevenBitMode    Strip the high bit from input.
 %        StdinMode       Read from stdin, not /dev/tty.
 %
-%    o phrase: The passphrase is returned in this buffer.
+%    o phrase: The passphrase is returned in this buffer.  The method returns
+%      WizardFalse (with errno set) on read errors, end of file before any
+%      input, or input longer than the buffer (it is never truncated silently).
 %
 */
 
 static void SignalHandler(int signal)
 {
   signal_number=(sig_atomic_t) signal;
+}
+
+static void WipeBuffer(unsigned char *buffer,const size_t length)
+{
+  volatile unsigned char
+    *p;
+
+  size_t
+    i;
+
+  /*
+    Zero memory in a way the optimizer is not allowed to elide.
+  */
+  p=(volatile unsigned char *) buffer;
+  for (i=0; i < length; i++)
+    p[i]=0;
 }
 
 static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
@@ -130,15 +152,14 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
     count;
 
 #if defined(WIZARDSTOOLKIT_HAVE_TERMIOS_H)
-  char
-    c;
-
   int
+    error,
     input,
     output;
 
-   unsigned char
-    *p;
+  size_t
+    length,
+    limit;
 
   struct sigaction
     action,
@@ -156,23 +177,37 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
     attributes,
     save_attributes;
 
+  unsigned char
+    c,
+    *datum,
+    *p;
+
+  WizardBooleanType
+    echo_off,
+    overflow,
+    restore,
+    status;
+
   /*
     Read and write to _PATH_TTY if available, otherwise from stdin.
   */
   signal_number=0;
   input=STDIN_FILENO;
   output=STDERR_FILENO;
-  if ((flags & StdinMode) == 0)
+  if ((flags & StdinMode) != 0)
     {
-      input=open_utf8(_PATH_TTY,O_RDWR,0);
-      output=input;
+      if ((flags & RequireTTYMode) != 0)
+        {
+          errno=ENOTTY;
+          return(WizardFalse);
+        }
     }
-  if ((input == -1) || (output == -1))
-    return(WizardFalse);
-  if (((flags & StdinMode) != 0) && ((flags & RequireTTYMode) != 0))
+  else
     {
-      errno=ENOTTY;
-      return(WizardFalse);
+      input=open_utf8(_PATH_TTY,O_RDWR | O_NOCTTY,0);
+      if (input == -1)
+        return(WizardFalse);
+      output=input;
     }
   /*
     Set our signal handler.
@@ -189,55 +224,96 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
   (void) sigaction(SIGTSTP,&action,&sigtstp);
   (void) sigaction(SIGTTIN,&action,&sigttin);
   (void) sigaction(SIGTTOU,&action,&sigttou);
+  restore=WizardFalse;
+  echo_off=WizardFalse;
   if ((input == STDIN_FILENO) || (tcgetattr(input,&save_attributes) != 0))
-    {
-      (void) memset(&attributes,0,sizeof(attributes));
-      attributes.c_lflag|=ECHO;
-      (void) CopyWizardMemory(&save_attributes,&attributes,sizeof(attributes));
-    }
+    (void) memset(&save_attributes,0,sizeof(save_attributes));
   else
     {
       /*
         Turn off echo.
       */
-      (void) CopyWizardMemory(&attributes,&save_attributes,sizeof(attributes));
+      attributes=save_attributes;
       if ((flags & EchoOnMode) == 0)
         attributes.c_lflag&=(~(ECHO | ECHONL));
 #if defined(VSTATUS)
       if (attributes.c_cc[VSTATUS] != _POSIX_VDISABLE)
         attributes.c_cc[VSTATUS]=_POSIX_VDISABLE;
 #endif
-      (void) tcsetattr(input,_T_FLUSH,&attributes);
+      if (tcsetattr(input,_T_FLUSH,&attributes) == 0)
+        {
+          restore=WizardTrue;
+          echo_off=(flags & EchoOnMode) == 0 ? WizardTrue : WizardFalse;
+        }
     }
-  if (((flags & StdinMode) == 0) && (output != -1))
-    count=write(output,prompt,strlen(prompt));
+  if ((flags & StdinMode) == 0)
+    {
+      count=write(output,prompt,strlen(prompt));
+      (void) count;
+    }
   SetStringInfoLength(phrase,WizardPathExtent);
-  p=GetStringInfoDatum(phrase);
+  datum=GetStringInfoDatum(phrase);
+  limit=GetStringInfoLength(phrase)-1;
+  p=datum;
+  overflow=WizardFalse;
   while (((count=read(input,&c,1)) == 1) && (c != '\n') && (c != '\r'))
   {
-    if ((size_t) (p-GetStringInfoDatum(phrase)) <
-        (GetStringInfoLength(phrase)-1))
+    if ((size_t) (p-datum) >= limit)
       {
-        if ((flags & SevenBitMode) != 0)
-          c&=0x7f;
-        if (isalpha((int) c) != 0)
-          {
-            if ((flags & ForceLowerMode) != 0)
-              c=(char) tolower((int) c);
-            if ((flags & ForceUpperMode) != 0)
-              c=(char) toupper((int) c);
-          }
-        *p++=(unsigned char) c;
+        /*
+          Keep draining the line so the terminal is left in a sane state, but
+          never silently truncate a passphrase.
+        */
+        overflow=WizardTrue;
+        continue;
       }
+    if ((flags & SevenBitMode) != 0)
+      c&=0x7f;
+    if (isalpha((int) c) != 0)
+      {
+        if ((flags & ForceLowerMode) != 0)
+          c=(unsigned char) tolower((int) c);
+        if ((flags & ForceUpperMode) != 0)
+          c=(unsigned char) toupper((int) c);
+      }
+    *p++=c;
   }
-  *p=(unsigned char) '\0';
-  SetStringInfoLength(phrase,(size_t) (p-GetStringInfoDatum(phrase)));
-  if ((attributes.c_lflag & ECHO) == 0)
-    count=write(output,"\n",1);
+  error=errno;
+  *p='\0';
+  length=(size_t) (p-datum);
+  status=WizardTrue;
+  if (count < 0)
+    status=WizardFalse;
+  else
+    if (overflow != WizardFalse)
+      {
+        status=WizardFalse;
+        error=ENOBUFS;
+      }
+    else
+      if ((count == 0) && (length == 0))
+        {
+          /*
+            End of file with nothing entered.
+          */
+          status=WizardFalse;
+          error=EIO;
+        }
+  if (status == WizardFalse)
+    {
+      WipeBuffer(datum,length);
+      length=0;
+    }
+  SetStringInfoLength(phrase,length);
+  if (echo_off != WizardFalse)
+    {
+      count=write(output,"\n",1);
+      (void) count;
+    }
   /*
     Restore old terminal settings and signals.
   */
-  if (memcmp(&attributes,&save_attributes,sizeof(attributes)) != 0)
+  if (restore != WizardFalse)
     (void) tcsetattr(input,_T_FLUSH,&save_attributes);
   (void) sigaction(SIGALRM,&sigalrm,(struct sigaction *) NULL);
   (void) sigaction(SIGHUP,&sighup,(struct sigaction *) NULL);
@@ -247,8 +323,9 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
   (void) sigaction(SIGTERM,&sigterm,(struct sigaction *) NULL);
   (void) sigaction(SIGTSTP,&sigtstp,(struct sigaction *) NULL);
   (void) sigaction(SIGTTIN,&sigttin,(struct sigaction *) NULL);
+  (void) sigaction(SIGTTOU,&sigttou,(struct sigaction *) NULL);
   if (input != STDIN_FILENO)
-    input=close(input)-1;
+    (void) close(input);
   if (signal_number != 0)
     {
       /*
@@ -260,14 +337,33 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
           (signal_number == (sig_atomic_t) SIGTTOU))
         return(GetPhrase(prompt,flags,phrase));
     }
+  errno=error;
+  return(status);
 #else
-  (void) fputs(prompt,stdout);
-  SetStringInfoLength(phrase,WizardPathExtent);
-  count=read(fileno(stdin),GetStringInfoDatum(phrase),WizardPathExtent);
-  SetStringInfoLength(phrase,count);
+  {
+    unsigned char
+      *datum;
+
+    /*
+      No termios: no echo control and no phrase flags; read one line.
+    */
+    (void) flags;
+    (void) fputs(prompt,stdout);
+    (void) fflush(stdout);
+    SetStringInfoLength(phrase,WizardPathExtent);
+    datum=GetStringInfoDatum(phrase);
+    count=read(fileno(stdin),datum,WizardPathExtent-1);
+    if (count < 0)
+      return(WizardFalse);
+    while ((count > 0) && ((datum[count-1] == '\n') || (datum[count-1] == '\r')))
+      count--;
+    datum[count]='\0';
+    SetStringInfoLength(phrase,(size_t) count);
+    return(WizardTrue);
+  }
 #endif
-  return(count != -1 ? WizardTrue : WizardFalse);
 }
+
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -280,7 +376,10 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  GetPassphrase() gets a passphrase from the terminal and returns it.
+%  GetPassphrase() prompts for a passphrase twice, without echo, until both
+%  entries match, and returns it.  It returns NULL (and throws an exception) if
+%  the passphrase could not be read, was too long, or end of file was reached.
+%  The caller owns the returned StringInfo.
 %
 %  The format of the GetPassphrase method is:
 %
@@ -288,48 +387,60 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
 %
 %  A description of each parameter follows:
 %
-%    o prompt: Prompt the user for the passphrase.
+%    o exception: return any errors or warnings in this structure.
 %
 */
+static StringInfo *DestroyPhrase(StringInfo *phrase)
+{
+  /*
+    Wipe a passphrase buffer before releasing it.
+  */
+  WipeBuffer(GetStringInfoDatum(phrase),GetStringInfoLength(phrase));
+  return(DestroyStringInfo(phrase));
+}
+
 WizardExport StringInfo *GetPassphrase(ExceptionInfo *exception)
 {
   char
     prompt[WizardPathExtent];
 
-  WizardBooleanType
-    status;
+  int
+    error;
+
+  ssize_t
+    count;
 
   StringInfo
     *phrase,
     *rephrase;
 
+  WizardBooleanType
+    status;
+
   phrase=AcquireStringInfo(WizardPathExtent);
   rephrase=AcquireStringInfo(WizardPathExtent);
   (void) FormatLocaleString(prompt,WizardPathExtent,
-    "Enter the passphrase (maximum of %d characters)\n",WizardPathExtent);
-  status=write(STDERR_FILENO,prompt,strlen(prompt)) < 0 ? WizardFalse :
-    WizardTrue;
+    "Enter the passphrase (maximum of %d characters)\n",WizardPathExtent-1);
+  count=write(STDERR_FILENO,prompt,strlen(prompt));
+  (void) count;
   for ( ; ; )
   {
     status=GetPhrase("Enter passphrase: ",EchoOffMode,phrase);
+    if (status != WizardFalse)
+      status=GetPhrase("Enter same passphrase again: ",EchoOffMode,rephrase);
     if (status == WizardFalse)
       {
+        error=errno;
+        phrase=DestroyPhrase(phrase);
+        rephrase=DestroyPhrase(rephrase);
         (void) ThrowWizardException(exception,GetWizardModule(),
-          AuthenticateError,"unable to get pass phrase `%s'",strerror(errno));
-        return((StringInfo *) NULL);
-      }
-    status=GetPhrase("Enter same passphrase again: ",EchoOffMode,rephrase);
-    if (status == WizardFalse)
-      {
-        (void) ThrowWizardException(exception,GetWizardModule(),
-          AuthenticateError,"unable to get pass phrase `%s'",strerror(errno));
+          AuthenticateError,"unable to get pass phrase `%s'",strerror(error));
         return((StringInfo *) NULL);
       }
     if (CompareStringInfo(phrase,rephrase) == 0)
       break;
     (void) PrintWizardString(stderr,"Passphrases are different.  Try again.\n");
   }
-  rephrase=DestroyStringInfo(rephrase);
-  SetStringInfoLength(phrase,GetStringInfoLength(phrase));
+  rephrase=DestroyPhrase(rephrase);
   return(phrase);
 }
