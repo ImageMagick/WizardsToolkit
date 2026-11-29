@@ -79,7 +79,7 @@ struct _CipherInfo
   DecipherBlock
     decipher_block;
 
-  EncipherBlock
+  DecipherBlock
     encipher_block;
 
   StringInfo
@@ -150,10 +150,10 @@ WizardExport CipherInfo *AcquireCipherInfo(const CipherType cipher,
         *aes_info;
 
       aes_info=AcquireAESInfo();
-      cipher_info->handle=(void *) aes_info;
+      cipher_info->handle=(CipherInfo *) aes_info;
       cipher_info->blocksize=GetAESBlocksize(aes_info);
       cipher_info->decipher_block=(DecipherBlock) DecipherAESBlock;
-      cipher_info->encipher_block=(EncipherBlock) EncipherAESBlock;
+      cipher_info->encipher_block=(DecipherBlock) EncipherAESBlock;
       break;
     }
     case ChachaCipher:
@@ -162,10 +162,10 @@ WizardExport CipherInfo *AcquireCipherInfo(const CipherType cipher,
         *chacha_info;
 
       chacha_info=AcquireChachaInfo();
-      cipher_info->handle=(void *) chacha_info;
+      cipher_info->handle=(CipherInfo *) chacha_info;
       cipher_info->blocksize=GetChachaBlocksize(chacha_info);
       cipher_info->decipher_block=(DecipherBlock) DecipherChachaBlock;
-      cipher_info->encipher_block=(EncipherBlock) EncipherChachaBlock;
+      cipher_info->encipher_block=(DecipherBlock) EncipherChachaBlock;
       break;
     }
     case SerpentCipher:
@@ -174,10 +174,10 @@ WizardExport CipherInfo *AcquireCipherInfo(const CipherType cipher,
         *serpent_info;
 
       serpent_info=AcquireSerpentInfo();
-      cipher_info->handle=(void *) serpent_info;
+      cipher_info->handle=(CipherInfo *) serpent_info;
       cipher_info->blocksize=GetSerpentBlocksize(serpent_info);
       cipher_info->decipher_block=(DecipherBlock) DecipherSerpentBlock;
-      cipher_info->encipher_block=(EncipherBlock) EncipherSerpentBlock;
+      cipher_info->encipher_block=(DecipherBlock) EncipherSerpentBlock;
       break;
     }
     case TwofishCipher:
@@ -186,19 +186,18 @@ WizardExport CipherInfo *AcquireCipherInfo(const CipherType cipher,
         *twofish_info;
 
       twofish_info=AcquireTwofishInfo();
-      cipher_info->handle=(void *) twofish_info;
+      cipher_info->handle=(CipherInfo *) twofish_info;
       cipher_info->blocksize=GetTwofishBlocksize(twofish_info);
       cipher_info->decipher_block=(DecipherBlock) DecipherTwofishBlock;
-      cipher_info->encipher_block=(EncipherBlock) EncipherTwofishBlock;
+      cipher_info->encipher_block=(DecipherBlock) EncipherTwofishBlock;
       break;
     }
     default:
       ThrowWizardFatalError(CipherDomain,EnumerateError);
   }
-  if ((cipher_info->blocksize == 0) ||
-      (cipher_info->blocksize > MaxCipherBlocksize))
-    ThrowWizardFatalError(CipherDomain,EnumerateError);
   cipher_info->mode=mode;
+  if (cipher_info->nonce != (StringInfo *) NULL)
+    cipher_info->nonce=DestroyStringInfo(cipher_info->nonce);
   cipher_info->random_info=AcquireRandomInfo(CipherRandomHash);
   cipher_info->timestamp=time((time_t *) NULL);
   cipher_info->signature=WizardSignature;
@@ -235,23 +234,6 @@ WizardExport CipherInfo *AcquireCipherInfo(const CipherType cipher,
 %    o ciphertext: The cipher text.
 %
 */
-
-static inline void ScrubRegisters(void *registers,const size_t length)
-{
-  volatile unsigned char
-    *p;
-
-  size_t
-    i;
-
-  /*
-    Zero cipher registers.
-  */
-  p=(volatile unsigned char *) registers;
-  for (i=0; i < length; i++)
-    p[i]=0;
-}
-
 static StringInfo *DecipherCBCMode(CipherInfo *cipher_info,
   StringInfo *ciphertext)
 {
@@ -279,7 +261,6 @@ static StringInfo *DecipherCBCMode(CipherInfo *cipher_info,
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
   WizardAssert(CipherDomain,cipher_info->signature == WizardSignature);
   blocksize=cipher_info->blocksize;
-  WizardAssert(CipherDomain,blocksize != 0);
   WizardAssert(CipherDomain,blocksize <= MaxCipherBlocksize);
   WizardAssert(CipherDomain,ciphertext != (StringInfo *) NULL);
   plaintext=ciphertext;
@@ -287,8 +268,7 @@ static StringInfo *DecipherCBCMode(CipherInfo *cipher_info,
   for (i=0; i < blocksize; i++)
     input_block[i]=p[i];
   q=GetStringInfoDatum(ciphertext)+GetStringInfoLength(ciphertext);
-  for (p=GetStringInfoDatum(ciphertext); (size_t) (q-p) >= blocksize;
-       p+=blocksize)
+  for (p=GetStringInfoDatum(ciphertext); p < q; p+=blocksize)
   {
     for (i=0; i < blocksize; i++)
       output_block[i]=p[i];
@@ -301,8 +281,8 @@ static StringInfo *DecipherCBCMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
-  ScrubRegisters(output_block,sizeof(output_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
+  (void) ResetWizardMemory(output_block,0,sizeof(output_block));
   return(plaintext);
 }
 
@@ -384,8 +364,8 @@ static StringInfo *DecipherCFBMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
-  ScrubRegisters(output_block,sizeof(output_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
+  (void) ResetWizardMemory(output_block,0,sizeof(output_block));
   return(plaintext);
 }
 
@@ -404,10 +384,6 @@ static StringInfo *DecipherCFBMode(CipherInfo *cipher_info,
 %  is performed in-place and DecipherCipher() returns a pointer to the
 %  ciphertext string.
 %
-%  Except in CFB mode, only whole blocks are deciphered: any bytes beyond the
-%  last whole multiple of the cipher blocksize are left unchanged.  Padding
-%  added by EncipherCipher() is not removed.
-%
 %  The format of the DecipherCipher method is:
 %
 %     StringInfo *DecipherCipher(CipherInfo *cipher_info,StringInfo *ciphertext)
@@ -421,9 +397,9 @@ static StringInfo *DecipherCFBMode(CipherInfo *cipher_info,
 */
 
 WizardExport StringInfo *DecryptCipher(CipherInfo *cipher_info,
-  StringInfo *ciphertext)
+  StringInfo *plaintext)
 {
-  return(DecipherCipher(cipher_info,ciphertext));
+  return(DecipherCipher(cipher_info,plaintext));
 }
 
 WizardExport StringInfo *DecipherCipher(CipherInfo *cipher_info,
@@ -545,7 +521,6 @@ static StringInfo *DecipherCTRMode(CipherInfo *cipher_info,
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
   WizardAssert(CipherDomain,cipher_info->signature == WizardSignature);
   blocksize=cipher_info->blocksize;
-  WizardAssert(CipherDomain,blocksize != 0);
   WizardAssert(CipherDomain,blocksize <= MaxCipherBlocksize);
   WizardAssert(CipherDomain,ciphertext != (StringInfo *) NULL);
   plaintext=ciphertext;
@@ -553,8 +528,7 @@ static StringInfo *DecipherCTRMode(CipherInfo *cipher_info,
   for (i=0; i < blocksize; i++)
     input_block[i]=p[i];
   q=GetStringInfoDatum(ciphertext)+GetStringInfoLength(ciphertext);
-  for (p=GetStringInfoDatum(ciphertext); (size_t) (q-p) >= blocksize;
-       p+=blocksize)
+  for (p=GetStringInfoDatum(ciphertext); p < q; p+=blocksize)
   {
     for (i=0; i < blocksize; i++)
       output_block[i]=input_block[i];
@@ -566,8 +540,8 @@ static StringInfo *DecipherCTRMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
-  ScrubRegisters(output_block,sizeof(output_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
+  (void) ResetWizardMemory(output_block,0,sizeof(output_block));
   return(plaintext);
 }
 
@@ -619,13 +593,11 @@ static StringInfo *DecipherECBMode(CipherInfo *cipher_info,
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
   WizardAssert(CipherDomain,cipher_info->signature == WizardSignature);
   blocksize=cipher_info->blocksize;
-  WizardAssert(CipherDomain,blocksize != 0);
   WizardAssert(CipherDomain,blocksize <= MaxCipherBlocksize);
   WizardAssert(CipherDomain,ciphertext != (StringInfo *) NULL);
   plaintext=ciphertext;
   q=GetStringInfoDatum(ciphertext)+GetStringInfoLength(ciphertext);
-  for (p=GetStringInfoDatum(ciphertext); (size_t) (q-p) >= blocksize;
-       p+=blocksize)
+  for (p=GetStringInfoDatum(ciphertext); p < q; p+=blocksize)
     cipher_info->decipher_block(cipher_info->handle,p,p);
   return(plaintext);
 }
@@ -686,7 +658,6 @@ static StringInfo *DecipherOFBMode(CipherInfo *cipher_info,
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
   WizardAssert(CipherDomain,cipher_info->signature == WizardSignature);
   blocksize=cipher_info->blocksize;
-  WizardAssert(CipherDomain,blocksize != 0);
   WizardAssert(CipherDomain,blocksize <= MaxCipherBlocksize);
   WizardAssert(CipherDomain,ciphertext != (StringInfo *) NULL);
   plaintext=ciphertext;
@@ -694,8 +665,7 @@ static StringInfo *DecipherOFBMode(CipherInfo *cipher_info,
   for (i=0; i < blocksize; i++)
     input_block[i]=p[i];
   q=GetStringInfoDatum(ciphertext)+GetStringInfoLength(ciphertext);
-  for (p=GetStringInfoDatum(ciphertext); (size_t) (q-p) >= blocksize;
-       p+=blocksize)
+  for (p=GetStringInfoDatum(ciphertext); p < q; p+=blocksize)
   {
     cipher_info->encipher_block(cipher_info->handle,input_block,input_block);
     for (i=0; i < blocksize; i++)
@@ -704,7 +674,7 @@ static StringInfo *DecipherOFBMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
   return(plaintext);
 }
 
@@ -735,7 +705,7 @@ WizardExport CipherInfo *DestroyCipherInfo(CipherInfo *cipher_info)
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
   WizardAssert(CipherDomain,cipher_info->signature == WizardSignature);
-  if (cipher_info->handle != (void *) NULL)
+  if (cipher_info->handle != (CipherInfo *) NULL)
     switch (cipher_info->cipher)
     {
       case AESCipher:
@@ -853,7 +823,7 @@ static StringInfo *EncipherCBCMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
   return(ciphertext);
 }
 
@@ -935,8 +905,8 @@ static StringInfo *EncipherCFBMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
-  ScrubRegisters(output_block,sizeof(output_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
+  (void) ResetWizardMemory(output_block,0,sizeof(output_block));
   return(ciphertext);
 }
 
@@ -954,10 +924,6 @@ static StringInfo *EncipherCFBMode(CipherInfo *cipher_info,
 %  EncipherCipher() enciphers plaintext and returns ciphertext.  The
 %  enciphering is performed in-place and EncipherCipher() returns a pointer to
 %  the plaintext string.
-%
-%  Except in CFB mode, up to one blocksize of padding is written immediately
-%  after the plaintext.  The caller must provide that room in the buffer and
-%  account for the padding in the ciphertext length.
 %
 %  The format of the EncipherCipher method is:
 %
@@ -1106,8 +1072,8 @@ static StringInfo *EncipherCTRMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
-  ScrubRegisters(output_block,sizeof(output_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
+  (void) ResetWizardMemory(output_block,0,sizeof(output_block));
   return(ciphertext);
 }
 
@@ -1160,7 +1126,6 @@ static StringInfo *EncipherECBMode(CipherInfo *cipher_info,
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
   WizardAssert(CipherDomain,cipher_info->signature == WizardSignature);
   blocksize=cipher_info->blocksize;
-  WizardAssert(CipherDomain,blocksize != 0);
   WizardAssert(CipherDomain,blocksize <= MaxCipherBlocksize);
   WizardAssert(CipherDomain,plaintext != (StringInfo *) NULL);
   ciphertext=plaintext;
@@ -1226,7 +1191,7 @@ static StringInfo *EncipherOFBMode(CipherInfo *cipher_info,
     input_block[MaxCipherBlocksize];
 
   /*
-    Encipher in OFB mode.
+    Encipher in OBC mode.
   */
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
@@ -1254,7 +1219,7 @@ static StringInfo *EncipherOFBMode(CipherInfo *cipher_info,
   /*
     Reset registers.
   */
-  ScrubRegisters(input_block,sizeof(input_block));
+  (void) ResetWizardMemory(input_block,0,sizeof(input_block));
   return(ciphertext);
 }
 
@@ -1318,7 +1283,6 @@ WizardExport StringInfo *GenerateCipherNonce(CipherInfo *cipher_info)
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,cipher_info != (CipherInfo *) NULL);
   WizardAssert(CipherDomain,cipher_info->signature == WizardSignature);
-  nonce=(StringInfo *) NULL;
   switch (cipher_info->mode)
   {
     case CBCMode:
