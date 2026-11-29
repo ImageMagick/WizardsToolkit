@@ -50,6 +50,7 @@
 #include "wizard/passphrase.h"
 #include "wizard/random_.h"
 #include "wizard/secret.h"
+#include "wizard/string_.h"
 
 /*
   Define declarations.
@@ -94,6 +95,37 @@ struct _SecretInfo
   size_t
     signature;
 };
+
+/*
+  Constant-time digest comparison so that authentication failures do not leak
+  how many leading bytes of the HMAC matched.
+*/
+static WizardBooleanType SecretDigestsEqual(const StringInfo *alpha,
+  const StringInfo *beta)
+{
+  const unsigned char
+    *p,
+    *q;
+
+  size_t
+    i,
+    length;
+
+  unsigned char
+    difference;
+
+  if ((alpha == (const StringInfo *) NULL) || (beta == (const StringInfo *) NULL))
+    return(WizardFalse);
+  length=GetStringInfoLength(alpha);
+  if (length != GetStringInfoLength(beta))
+    return(WizardFalse);
+  p=GetStringInfoDatum(alpha);
+  q=GetStringInfoDatum(beta);
+  difference=0;
+  for (i=0; i < length; i++)
+    difference|=p[i] ^ q[i];
+  return(difference == 0 ? WizardTrue : WizardFalse);
+}
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -154,10 +186,11 @@ WizardExport SecretInfo *AcquireSecretInfo(const char *path,const HashType hash,
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
 %  AuthenticateSecretKey() returns WizardTrue if the caller is authenticated.
+%  On failure the recovered key material is destroyed.
 %
 %  The format of the AuthenticateSecretKey method is:
 %
-%      void AuthenticateSecretKey(SecretInfo *secret_info,
+%      WizardBooleanType AuthenticateSecretKey(SecretInfo *secret_info,
 %        ExceptionInfo *exception)
 %
 %  A description of each parameter follows:
@@ -180,6 +213,9 @@ WizardExport WizardBooleanType AuthenticateSecretKey(SecretInfo *secret_info,
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,secret_info != (SecretInfo *) NULL);
   WizardAssert(AuthenticateDomain,secret_info->signature == WizardSignature);
+  WizardAssert(AuthenticateDomain,exception != (ExceptionInfo *) NULL);
+  if (secret_info->id == (StringInfo *) NULL)
+    return(WizardFalse);
   SetKeyringId(secret_info->keyring_info,secret_info->id);
   status=ExportKeyringKey(secret_info->keyring_info,exception);
   if (status == WizardFalse)
@@ -200,13 +236,11 @@ WizardExport WizardBooleanType AuthenticateSecretKey(SecretInfo *secret_info,
   ConstructHMAC(secret_info->hmac_info,phrase,secret_info->key);
   phrase=DestroyStringInfo(phrase);
   digest=CloneStringInfo(GetHMACDigest(secret_info->hmac_info));
-  if (CompareStringInfo(secret_info->id,digest) != 0)
-    {
-      digest=DestroyStringInfo(digest);
-      return(WizardFalse);
-    }
+  status=SecretDigestsEqual(secret_info->id,digest);
   digest=DestroyStringInfo(digest);
-  return(WizardTrue);
+  if (status == WizardFalse)
+    secret_info->key=DestroyStringInfo(secret_info->key);
+  return(status);
 }
 
 /*
@@ -252,6 +286,8 @@ WizardExport SecretInfo *DestroySecretInfo(SecretInfo *secret_info)
     secret_info->id=DestroyStringInfo(secret_info->id);
   if (secret_info->digest != (StringInfo *) NULL)
     secret_info->digest=DestroyStringInfo(secret_info->digest);
+  if (secret_info->passphrase != (char *) NULL)
+    secret_info->passphrase=DestroyString(secret_info->passphrase);
   secret_info->signature=(~WizardSignature);
   secret_info=(SecretInfo *) RelinquishWizardMemory(secret_info);
   return(secret_info);
@@ -300,12 +336,21 @@ WizardExport WizardBooleanType GenerateSecretKey(SecretInfo *secret_info,
   WizardAssert(AuthenticateDomain,secret_info != (SecretInfo *) NULL);
   WizardAssert(AuthenticateDomain,secret_info->signature == WizardSignature);
   WizardAssert(AuthenticateDomain,exception != (ExceptionInfo *) NULL);
+  if ((secret_info->key_length == 0) || ((secret_info->key_length % 8) != 0))
+    return(WizardFalse);
   if (secret_info->passphrase == (char *) NULL)
     phrase=GetPassphrase(exception);
   else
     phrase=FileToStringInfo(secret_info->passphrase,~0,exception);
   if (phrase == (StringInfo *) NULL)
     return(WizardFalse);
+  /*
+    Use a fresh nonce for every key we wrap: reusing a CTR nonce under the same
+    cipher key would reveal the XOR of the two wrapped keys.
+  */
+  if (secret_info->nonce != (StringInfo *) NULL)
+    secret_info->nonce=DestroyStringInfo(secret_info->nonce);
+  secret_info->nonce=GenerateCipherNonce(secret_info->cipher_info);
   sans=AcquireExceptionInfo();
   do
   {
@@ -313,6 +358,12 @@ WizardExport WizardBooleanType GenerateSecretKey(SecretInfo *secret_info,
       secret_info->key=DestroyStringInfo(secret_info->key);
     secret_info->key=GetRandomKey(secret_info->random_info,
       secret_info->key_length/8);
+    if (secret_info->key == (StringInfo *) NULL)
+      {
+        sans=DestroyExceptionInfo(sans);
+        phrase=DestroyStringInfo(phrase);
+        return(WizardFalse);
+      }
     ConstructHMAC(secret_info->hmac_info,phrase,secret_info->key);
     if (secret_info->id != (StringInfo *) NULL)
       secret_info->id=DestroyStringInfo(secret_info->id);
@@ -332,7 +383,7 @@ WizardExport WizardBooleanType GenerateSecretKey(SecretInfo *secret_info,
   status=ImportKeyringKey(secret_info->keyring_info,exception);
   phrase=DestroyStringInfo(phrase);
   key=DestroyStringInfo(key);
-  return(WizardTrue);
+  return(status);
 }
 
 /*
@@ -474,16 +525,25 @@ WizardExport const char *GetSecretPassphrase(const SecretInfo *secret_info)
 %
 %  A description of each parameter follows:
 %
-%    o secret_info: The ring info.
+%    o secret_info: The secret info.
 %
 %    o id: The id.
 %
 */
 WizardExport void SetSecretId(SecretInfo *secret_info,const StringInfo *id)
 {
+  StringInfo
+    *clone;
+
+  (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
+  WizardAssert(AuthenticateDomain,secret_info != (SecretInfo *) NULL);
+  WizardAssert(AuthenticateDomain,secret_info->signature == WizardSignature);
+  clone=(StringInfo *) NULL;
+  if (id != (const StringInfo *) NULL)
+    clone=CloneStringInfo(id);
   if (secret_info->id != (StringInfo *) NULL)
     secret_info->id=DestroyStringInfo(secret_info->id);
-  secret_info->id=CloneStringInfo(id);
+  secret_info->id=clone;
 }
 
 /*
@@ -547,7 +607,16 @@ WizardExport void SetSecretKeyLength(SecretInfo *secret_info,
 WizardExport void SetSecretPassphrase(SecretInfo *secret_info,
   const char *passphrase)
 {
+  char
+    *copy;
+
+  (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
+  WizardAssert(AuthenticateDomain,secret_info != (SecretInfo *) NULL);
+  WizardAssert(AuthenticateDomain,secret_info->signature == WizardSignature);
+  copy=(char *) NULL;
+  if (passphrase != (const char *) NULL)
+    copy=ConstantString(passphrase);
   if (secret_info->passphrase != (char *) NULL)
     secret_info->passphrase=DestroyString(secret_info->passphrase);
-  secret_info->passphrase=ConstantString(passphrase);
+  secret_info->passphrase=copy;
 }
