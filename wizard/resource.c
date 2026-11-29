@@ -60,7 +60,7 @@
 /*
   Define  declarations.
 */
-#define WizardResourceInfinity  (~0UL)
+#define WizardResourceInfinity  (~WizardULLConstant(0))
 
 /*
   Typedef declarations.
@@ -124,11 +124,12 @@ static SplayTreeInfo
 %
 %  The format of the AcquireUniqueFilename method is:
 %
-%      WizardBooleanType AcquireUniqueFilename(char *path,Exception *exception)
+%      WizardBooleanType AcquireUniqueFilename(char *path,
+%        ExceptionInfo *exception)
 %
-   A description of each parameter follows.
+%  A description of each parameter follows:
 %
-%   o  path:  Specifies a pointer to an array of characters.  The unique path
+%    o path:  Specifies a pointer to an array of characters.  The unique path
 %      name is returned in this array.
 %
 %    o exception: Return any errors or warnings in this structure.
@@ -146,62 +147,71 @@ WizardExport WizardBooleanType AcquireUniqueFilename(char *path,
   if (close(file) == -1)
     (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
       "unable to close file `%s': %s",path,strerror(errno));
+  RelinquishWizardResource(FileResource,1);
   return(WizardTrue);
 }
 
 /*
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%                                                                             %
-%                                                                             %
-%                                                                             %
-%   A c q u i r e U n i q u e F i l e R e s o u r c e                         %
-%                                                                             %
-%                                                                             %
-%                                                                             %
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%
-%  AcquireUniqueFileResource() returns a unique file name, and returns a file
-%  descriptor for the file open for reading and writing.
-%
-%  The format of the AcquireUniqueFileResource() method is:
-%
-%      int AcquireUniqueFileResource(const char *path,char *filename,
-%        ExceptionInfo *exception)
-%
-%  A description of each parameter follows:
-%
-%   o  path:  Open the file in this directory path.
-%
-%   o  filename:  The unique filename is returned in this array.
-%
-%    o exception: Return any errors or warnings in this structure.
-%
+  Static helper declarations.
 */
-
 static void *DestroyTemporaryResources(void *temporary_resource)
 {
-  (void) remove_utf8((char *) temporary_resource);
   temporary_resource=DestroyString((char *) temporary_resource);
   return((void *) NULL);
+}
+
+static void RemoveTemporaryFiles(void)
+{
+  const char
+    *path;
+
+  /*
+    Remove any lingering temporary files.  No locking: this is also called
+    from the asynchronous (signal handler) terminus.
+  */
+  if (temporary_resources == (SplayTreeInfo *) NULL)
+    return;
+  ResetSplayTreeIterator(temporary_resources);
+  path=(const char *) GetNextKeyInSplayTree(temporary_resources);
+  while (path != (const char *) NULL)
+  {
+    (void) remove_utf8(path);
+    path=(const char *) GetNextKeyInSplayTree(temporary_resources);
+  }
+}
+
+static void SetResourceLimitFromEnvironment(const ResourceType type,
+  const char *name)
+{
+  char
+    *limit;
+
+  limit=GetEnvironmentValue(name);
+  if (limit == (char *) NULL)
+    return;
+  if (LocaleCompare(limit,"unlimited") == 0)
+    (void) SetWizardResourceLimit(type,WizardResourceInfinity);
+  else
+    (void) SetWizardResourceLimit(type,(WizardSizeType)
+      StringToUnsignedLong(limit));
+  limit=DestroyString(limit);
 }
 
 WizardExport WizardBooleanType GetPathTemplate(const char *path,char *filename)
 {
   char
-    *directory;
+    *directory,
+    *p;
 
   int
     status;
-
-   char
-    *p;
 
   struct stat
     file_info;
 
   (void) FormatLocaleString(filename,WizardPathExtent,
     "wizard-%.17gXXXXXXXXXXXX",(double) getpid());
-  if ((path == (const char *) NULL) || (*path != '\0'))
+  if ((path != (const char *) NULL) && (*path != '\0'))
     directory=ConstantString(path);
   else
     {
@@ -246,7 +256,35 @@ WizardExport WizardBooleanType GetPathTemplate(const char *path,char *filename)
         *p='/';
   return(WizardTrue);
 }
-
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   A c q u i r e U n i q u e F i l e R e s o u r c e                         %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  AcquireUniqueFileResource() returns a unique file name, and returns a file
+%  descriptor for the file open for reading and writing.
+%
+%  The format of the AcquireUniqueFileResource() method is:
+%
+%      int AcquireUniqueFileResource(const char *path,char *filename,
+%        ExceptionInfo *exception)
+%
+%  A description of each parameter follows:
+%
+%    o path:  Open the file in this directory path.
+%
+%    o filename:  The unique filename is returned in this array.
+%
+%    o exception: Return any errors or warnings in this structure.
+%
+*/
 WizardExport int AcquireUniqueFileResource(const char *path,char *filename,
   ExceptionInfo *exception)
 {
@@ -257,14 +295,14 @@ WizardExport int AcquireUniqueFileResource(const char *path,char *filename,
 # define TMP_MAX  238328
 #endif
 
+  char
+    *p;
+
   int
     c,
     file;
 
-   char
-    *p;
-
-   ssize_t
+  ssize_t
     i;
 
   static const char
@@ -280,6 +318,8 @@ WizardExport int AcquireUniqueFileResource(const char *path,char *filename,
   WizardAssert(ResourceDomain,path != (const char *) NULL);
   WizardAssert(ResourceDomain,filename != (char *) NULL);
   (void) LogWizardEvent(ResourceEvent,GetWizardModule(),"%s",path);
+  if (resource_semaphore == (SemaphoreInfo *) NULL)
+    ActivateSemaphoreInfo(&resource_semaphore);
   if (random_info == (RandomInfo *) NULL)
     {
       LockSemaphoreInfo(resource_semaphore);
@@ -290,13 +330,18 @@ WizardExport int AcquireUniqueFileResource(const char *path,char *filename,
   file=(-1);
   for (i=0; i < (ssize_t) TMP_MAX; i++)
   {
-     ssize_t
+    ssize_t
       j;
 
     /*
       Get temporary pathname.
     */
-    (void) GetPathTemplate(path,filename);
+    if (GetPathTemplate(path,filename) == WizardFalse)
+      {
+        (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+          "unable to determine temporary directory `%s'",path);
+        return(-1);
+      }
     key=GetRandomKey(random_info,6);
     p=filename+strlen(filename)-12;
     datum=GetStringInfoDatum(key);
@@ -311,7 +356,7 @@ WizardExport int AcquireUniqueFileResource(const char *path,char *filename,
     if (file != -1)
       {
 #if defined(WIZARDSTOOLKIT_HAVE_FCHMOD)
-         (void) fchmod(file,0600);
+        (void) fchmod(file,0600);
 #endif
 #if defined(__OS2__)
         setmode(file,O_BINARY);
@@ -341,20 +386,32 @@ WizardExport int AcquireUniqueFileResource(const char *path,char *filename,
       if (close(file) == -1)
         (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
           "unable to close file `%s': %s",filename,strerror(errno));
-      if (remove_utf8(path) == -1)
+      if (remove_utf8(filename) == -1)
         (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
           "unable to remove file `%s': %s",filename,strerror(errno));
       return(-1);
     }
-  if (resource_semaphore == (SemaphoreInfo *) NULL)
-    ActivateSemaphoreInfo(&resource_semaphore);
   LockSemaphoreInfo(resource_semaphore);
   if (temporary_resources == (SplayTreeInfo *) NULL)
     temporary_resources=NewSplayTree(CompareSplayTreeString,
       DestroyTemporaryResources,(void *(*)(void *)) NULL);
   UnlockSemaphoreInfo(resource_semaphore);
-  (void) AddValueToSplayTree(temporary_resources,ConstantString(filename),
-    (const void *) NULL);
+  if ((temporary_resources == (SplayTreeInfo *) NULL) ||
+      (AddValueToSplayTree(temporary_resources,ConstantString(filename),
+       (const void *) NULL) == WizardFalse))
+    {
+      /*
+        Unable to track the file for cleanup: do not leave it behind.
+      */
+      if (close(file) == -1)
+        (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+          "unable to close file `%s': %s",filename,strerror(errno));
+      if (remove_utf8(filename) == -1)
+        (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+          "unable to remove file `%s': %s",filename,strerror(errno));
+      RelinquishWizardResource(FileResource,1);
+      return(-1);
+    }
   return(file);
 }
 
@@ -382,7 +439,7 @@ WizardExport int AcquireUniqueFileResource(const char *path,char *filename,
 %
 %    o type: The type of resource.
 %
-%    o size: The number of bytes needed from for this resource.
+%    o size: The number of bytes needed for this resource.
 %
 */
 WizardExport WizardBooleanType AcquireWizardResource(const ResourceType type,
@@ -423,7 +480,7 @@ WizardExport WizardBooleanType AcquireWizardResource(const ResourceType type,
       resource_info.memory+=size;
       limit=resource_info.memory_limit;
       if ((limit == WizardResourceInfinity) ||
-          (resource_info.memory < (WizardOffsetType) limit))
+          ((WizardSizeType) resource_info.memory < limit))
         status=WizardTrue;
       else
         resource_info.memory-=(WizardOffsetType) size;
@@ -438,7 +495,7 @@ WizardExport WizardBooleanType AcquireWizardResource(const ResourceType type,
       resource_info.map+=size;
       limit=resource_info.map_limit;
       if ((limit == WizardResourceInfinity) ||
-          (resource_info.map < (WizardOffsetType) limit))
+          ((WizardSizeType) resource_info.map < limit))
         status=WizardTrue;
       else
         resource_info.map-=(WizardOffsetType) size;
@@ -453,7 +510,7 @@ WizardExport WizardBooleanType AcquireWizardResource(const ResourceType type,
       resource_info.disk+=size;
       limit=resource_info.disk_limit;
       if ((limit == WizardResourceInfinity) ||
-          (resource_info.disk < (WizardOffsetType) limit))
+          ((WizardSizeType) resource_info.disk < limit))
         status=WizardTrue;
       else
         resource_info.disk-=(WizardOffsetType) size;
@@ -468,7 +525,7 @@ WizardExport WizardBooleanType AcquireWizardResource(const ResourceType type,
       resource_info.file+=size;
       limit=resource_info.file_limit;
       if ((limit == WizardResourceInfinity) ||
-          (resource_info.file < (WizardOffsetType) limit))
+          ((WizardSizeType) resource_info.file < limit))
         status=WizardTrue;
       else
         resource_info.file-=(WizardOffsetType) size;
@@ -503,28 +560,14 @@ WizardExport WizardBooleanType AcquireWizardResource(const ResourceType type,
 %  It differs from ResourceComponentTerminus() in that it can be called from a
 %  asynchronous signal handler.
 %
-%  The format of the ResourceComponentTerminus() method is:
+%  The format of the AsynchronousResourceComponentTerminus() method is:
 %
-%      ResourceComponentTerminus(void)
+%      void AsynchronousResourceComponentTerminus(void)
 %
 */
 WizardExport void AsynchronousResourceComponentTerminus(void)
 {
-  const char
-    *path;
-
-  if (temporary_resources == (SplayTreeInfo *) NULL)
-    return;
-  /*
-    Remove any lingering temporary files.
-  */
-  ResetSplayTreeIterator(temporary_resources);
-  path=(const char *) GetNextKeyInSplayTree(temporary_resources);
-  while (path != (const char *) NULL)
-  {
-    (void) remove_utf8(path);
-    path=(const char *) GetNextKeyInSplayTree(temporary_resources);
-  }
+  RemoveTemporaryFiles();
   if (random_info != (RandomInfo *) NULL)
     random_info=DestroyRandomInfo(random_info);
 }
@@ -540,7 +583,7 @@ WizardExport void AsynchronousResourceComponentTerminus(void)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  GetWizardResource() returns the the specified resource in megabytes.
+%  GetWizardResource() returns the current usage of the specified resource.
 %
 %  The format of the GetWizardResource() method is:
 %
@@ -605,12 +648,11 @@ WizardExport WizardSizeType GetWizardResource(const ResourceType type)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  GetWizardResourceLimit() returns the the specified resource limit in
-%  megabytes.
+%  GetWizardResourceLimit() returns the limit of the specified resource.
 %
 %  The format of the GetWizardResourceLimit() method is:
 %
-%      size_t GetWizardResourceLimit(const ResourceType type)
+%      WizardSizeType GetWizardResourceLimit(const ResourceType type)
 %
 %  A description of each parameter follows:
 %
@@ -694,7 +736,7 @@ WizardExport WizardBooleanType ListWizardResourceInfo(FILE *file,
     map_limit[WizardFormatExtent],
     memory_limit[WizardFormatExtent];
 
-  if (file == (const FILE *) NULL)
+  if (file == (FILE *) NULL)
     file=stdout;
   if (resource_semaphore == (SemaphoreInfo *) NULL)
     ActivateSemaphoreInfo(&resource_semaphore);
@@ -831,13 +873,14 @@ WizardExport void RelinquishWizardResource(const ResourceType type,
 %  The format of the RelinquishUniqueFileResource() method is:
 %
 %      WizardBooleanType RelinquishUniqueFileResource(const char *path,
-%        const WizardBooleanType trash))
+%        const WizardBooleanType trash)
 %
 %  A description of each parameter follows:
 %
-%    o name: the name of the temporary resource.
+%    o path: the name of the temporary resource.
 %
-%    o trash: a value other than 0 trashs the file at the specified path.
+%    o trash: a value other than WizardFalse removes the file at the specified
+%      path; otherwise the file is kept but no longer tracked for cleanup.
 %
 */
 WizardExport WizardBooleanType RelinquishUniqueFileResource(const char *path,
@@ -846,21 +889,7 @@ WizardExport WizardBooleanType RelinquishUniqueFileResource(const char *path,
   WizardAssert(ResourceDomain,path != (const char *) NULL);
   (void) LogWizardEvent(ResourceEvent,GetWizardModule(),"%s",path);
   if (temporary_resources != (SplayTreeInfo *) NULL)
-    {
-       char
-        *p;
-
-      ResetSplayTreeIterator(temporary_resources);
-      p=(char *) GetNextKeyInSplayTree(temporary_resources);
-      while (p != (char *) NULL)
-      {
-        if (LocaleCompare(p,path) == 0)
-          break;
-        p=(char *) GetNextKeyInSplayTree(temporary_resources);
-      }
-      if (p != (char *) NULL)
-        (void) DeleteNodeFromSplayTree(temporary_resources,p);
-    }
+    (void) DeleteNodeFromSplayTree(temporary_resources,path);
   if (trash == WizardFalse)
     return(WizardTrue);
   return(remove_utf8(path) == 0 ? WizardTrue : WizardFalse);
@@ -886,19 +915,16 @@ WizardExport WizardBooleanType RelinquishUniqueFileResource(const char *path,
 */
 WizardExport WizardBooleanType ResourceComponentGenesis(void)
 {
-  char
-    *limit;
-
   ssize_t
     files,
     pages,
     pagesize;
 
-  size_t
+  WizardSizeType
     memory;
 
   /*
-    Set Wizard resource limits.
+    Set Wizard resource limits (all sizes are in bytes).
   */
   if (resource_semaphore == (SemaphoreInfo *) NULL)
     resource_semaphore=AcquireSemaphoreInfo();
@@ -912,53 +938,28 @@ WizardExport WizardBooleanType ResourceComponentGenesis(void)
 #if defined(WIZARDSTOOLKIT_HAVE_SYSCONF) && defined(_SC_PHYS_PAGES)
   pages=sysconf(_SC_PHYS_PAGES);
 #endif
-  memory=(size_t) ((pages+512)/1024)*((pagesize+512)/1024);
-  if ((pagesize <= 0) || (pages <= 0))
-    memory=2048UL;
+  memory=WizardULLConstant(2048)*1024*1024;
+  if ((pagesize > 0) && (pages > 0))
+    memory=(WizardSizeType) pages*(WizardSizeType) pagesize;
 #if defined(PixelCacheThreshold)
-  memory=PixelCacheThreshold;
+  memory=(WizardSizeType) PixelCacheThreshold*1024*1024;
 #endif
   (void) SetWizardResourceLimit(AreaResource,memory/sizeof(void *));
   (void) SetWizardResourceLimit(MemoryResource,memory);
   (void) SetWizardResourceLimit(MapResource,2*memory);
-  limit=GetEnvironmentValue("WIZARD_AREA_LIMIT");
-  if (limit != (char *) NULL)
-    {
-      (void) SetWizardResourceLimit(AreaResource,StringToUnsignedLong(limit));
-      limit=DestroyString(limit);
-    }
-  limit=GetEnvironmentValue("WIZARD_MEMORY_LIMIT");
-  if (limit != (char *) NULL)
-    {
-      (void) SetWizardResourceLimit(MemoryResource,StringToUnsignedLong(limit));
-      limit=DestroyString(limit);
-    }
-  limit=GetEnvironmentValue("WIZARD_MAP_LIMIT");
-  if (limit != (char *) NULL)
-    {
-      (void) SetWizardResourceLimit(MapResource,StringToUnsignedLong(limit));
-      limit=DestroyString(limit);
-    }
-  limit=GetEnvironmentValue("WIZARD_DISK_LIMIT");
-  if (limit != (char *) NULL)
-    {
-      (void) SetWizardResourceLimit(DiskResource,StringToUnsignedLong(limit));
-      limit=DestroyString(limit);
-    }
+  SetResourceLimitFromEnvironment(AreaResource,"WIZARD_AREA_LIMIT");
+  SetResourceLimitFromEnvironment(MemoryResource,"WIZARD_MEMORY_LIMIT");
+  SetResourceLimitFromEnvironment(MapResource,"WIZARD_MAP_LIMIT");
+  SetResourceLimitFromEnvironment(DiskResource,"WIZARD_DISK_LIMIT");
   files=(-1);
 #if defined(WIZARDSTOOLKIT_HAVE_SYSCONF) && defined(_SC_OPEN_MAX)
   files=sysconf(_SC_OPEN_MAX);
 #elif defined(WIZARDSTOOLKIT_HAVE_GETDTABLESIZE) && defined(POSIX)
   files=getdtablesize();
 #endif
-  (void) SetWizardResourceLimit(FileResource,(size_t)
+  (void) SetWizardResourceLimit(FileResource,(WizardSizeType)
     WizardMax(3L*files/4L,64L));
-  limit=GetEnvironmentValue("WIZARD_FILE_LIMIT");
-  if (limit != (char *) NULL)
-    {
-      (void) SetWizardResourceLimit(FileResource,StringToUnsignedLong(limit));
-      limit=DestroyString(limit);
-    }
+  SetResourceLimitFromEnvironment(FileResource,"WIZARD_FILE_LIMIT");
   return(WizardTrue);
 }
 
@@ -967,7 +968,7 @@ WizardExport WizardBooleanType ResourceComponentGenesis(void)
 %                                                                             %
 %                                                                             %
 %                                                                             %
-+   R e s o u r c e C o m p o n e n t G e n e s i s                           %
++   R e s o u r c e C o m p o n e n t T e r m i n u s                         %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -977,7 +978,7 @@ WizardExport WizardBooleanType ResourceComponentGenesis(void)
 %
 %  The format of the ResourceComponentTerminus() method is:
 %
-%      ResourceComponentTerminus(void)
+%      void ResourceComponentTerminus(void)
 %
 */
 WizardExport void ResourceComponentTerminus(void)
@@ -986,7 +987,12 @@ WizardExport void ResourceComponentTerminus(void)
     ActivateSemaphoreInfo(&resource_semaphore);
   LockSemaphoreInfo(resource_semaphore);
   if (temporary_resources != (SplayTreeInfo *) NULL)
-    temporary_resources=DestroySplayTree(temporary_resources);
+    {
+      RemoveTemporaryFiles();
+      temporary_resources=DestroySplayTree(temporary_resources);
+    }
+  if (random_info != (RandomInfo *) NULL)
+    random_info=DestroyRandomInfo(random_info);
   UnlockSemaphoreInfo(resource_semaphore);
   RelinquishSemaphoreInfo(&resource_semaphore);
 }
