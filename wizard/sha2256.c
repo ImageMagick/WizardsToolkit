@@ -54,7 +54,7 @@
   Typedef declarations.
 */
 struct _SHA2256Info
-{   
+{
   unsigned int
     digestsize,
     blocksize;
@@ -70,9 +70,6 @@ struct _SHA2256Info
 
   size_t
     offset;
-
-  WizardBooleanType
-    lsb_first;
 
   time_t
     timestamp;
@@ -110,9 +107,6 @@ WizardExport SHA2256Info *AcquireSHA2256Info(void)
   SHA2256Info
     *sha_info;
 
-  unsigned int
-    lsb_first;
-
   sha_info=(SHA2256Info *) AcquireWizardMemory(sizeof(*sha_info));
   if (sha_info == (SHA2256Info *) NULL)
     ThrowWizardFatalError(HashError,MemoryError);
@@ -121,13 +115,11 @@ WizardExport SHA2256Info *AcquireSHA2256Info(void)
   sha_info->blocksize=SHA2256Blocksize;
   sha_info->digest=AcquireStringInfo(SHA2256Digestsize);
   sha_info->message=AcquireStringInfo(SHA2256Blocksize);
-  sha_info->accumulator=(unsigned int *) AcquireQuantumMemory(SHA2256Blocksize,
+  sha_info->accumulator=(unsigned int *) AcquireQuantumMemory(
+    SHA2256Digestsize/sizeof(*sha_info->accumulator),
     sizeof(*sha_info->accumulator));
   if (sha_info->accumulator == (unsigned int *) NULL)
     ThrowWizardFatalError(HashError,MemoryError);
-  lsb_first=1;
-  sha_info->lsb_first=(int) (*(char *) &lsb_first) == 1 ? WizardTrue :
-    WizardFalse;
   sha_info->timestamp=time((time_t *) NULL);
   sha_info->signature=WizardSignature;
   (void) InitializeSHA2256(sha_info);
@@ -153,7 +145,7 @@ WizardExport SHA2256Info *AcquireSHA2256Info(void)
 %
 %  A description of each parameter follows:
 %
-%    o sha_info: The cipher sha_info.
+%    o sha_info: The address of a structure of type SHA2256Info.
 %
 */
 WizardExport SHA2256Info *DestroySHA2256Info(SHA2256Info *sha_info)
@@ -162,10 +154,17 @@ WizardExport SHA2256Info *DestroySHA2256Info(SHA2256Info *sha_info)
   assert(sha_info != (SHA2256Info *) NULL);
   assert(sha_info->signature == WizardSignature);
   if (sha_info->accumulator != (unsigned int *) NULL)
-    sha_info->accumulator=(unsigned int *) RelinquishWizardMemory(
-      sha_info->accumulator);
+    {
+      (void) memset(sha_info->accumulator,0,SHA2256Digestsize);
+      sha_info->accumulator=(unsigned int *) RelinquishWizardMemory(
+        sha_info->accumulator);
+    }
   if (sha_info->message != (StringInfo *) NULL)
-    sha_info->message=DestroyStringInfo(sha_info->message);
+    {
+      (void) memset(GetStringInfoDatum(sha_info->message),0,
+        GetStringInfoLength(sha_info->message));
+      sha_info->message=DestroyStringInfo(sha_info->message);
+    }
   if (sha_info->digest != (StringInfo *) NULL)
     sha_info->digest=DestroyStringInfo(sha_info->digest);
   sha_info->signature=(~WizardSignature);
@@ -197,22 +196,16 @@ WizardExport SHA2256Info *DestroySHA2256Info(SHA2256Info *sha_info)
 */
 WizardExport WizardBooleanType FinalizeSHA2256(SHA2256Info *sha_info)
 {
-   ssize_t
+  ssize_t
+    count,
     i;
 
-   unsigned char
+  unsigned char
+    *datum,
     *q;
 
-   unsigned int
-    *p;
-
-  ssize_t
-    count;
-
-  unsigned char
-    *datum;
-
   unsigned int
+    *p,
     high_order,
     low_order;
 
@@ -258,8 +251,9 @@ WizardExport WizardBooleanType FinalizeSHA2256(SHA2256Info *sha_info)
     p++;
   }
   /*
-    Reset working registers.
+    Wipe the final message block and working registers.
   */
+  (void) memset(datum,0,GetStringInfoLength(sha_info->message));
   count=0;
   high_order=0;
   low_order=0;
@@ -281,7 +275,7 @@ WizardExport WizardBooleanType FinalizeSHA2256(SHA2256Info *sha_info)
 %
 %  The format of the GetSHA2256Blocksize method is:
 %
-%      unsigned int *GetSHA2256Blocksize(const SHA2256Info *sha2256_info)
+%      unsigned int GetSHA2256Blocksize(const SHA2256Info *sha2256_info)
 %
 %  A description of each parameter follows:
 %
@@ -291,8 +285,8 @@ WizardExport WizardBooleanType FinalizeSHA2256(SHA2256Info *sha_info)
 WizardExport unsigned int GetSHA2256Blocksize(const SHA2256Info *sha2256_info)
 {
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  WizardAssert(CipherDomain,sha2256_info != (SHA2256Info *) NULL);
-  WizardAssert(CipherDomain,sha2256_info->signature == WizardSignature);
+  WizardAssert(HashDomain,sha2256_info != (SHA2256Info *) NULL);
+  WizardAssert(HashDomain,sha2256_info->signature == WizardSignature);
   return(sha2256_info->blocksize);
 }
 
@@ -341,7 +335,7 @@ WizardExport const StringInfo *GetSHA2256Digest(const SHA2256Info *sha2256_info)
 %
 %  The format of the GetSHA2256Digestsize method is:
 %
-%      unsigned int *GetSHA2256Digestsize(const SHA2256Info *sha2256_info)
+%      unsigned int GetSHA2256Digestsize(const SHA2256Info *sha2256_info)
 %
 %  A description of each parameter follows:
 %
@@ -351,8 +345,8 @@ WizardExport const StringInfo *GetSHA2256Digest(const SHA2256Info *sha2256_info)
 WizardExport unsigned int GetSHA2256Digestsize(const SHA2256Info *sha2256_info)
 {
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  WizardAssert(CipherDomain,sha2256_info != (SHA2256Info *) NULL);
-  WizardAssert(CipherDomain,sha2256_info->signature == WizardSignature);
+  WizardAssert(HashDomain,sha2256_info != (SHA2256Info *) NULL);
+  WizardAssert(HashDomain,sha2256_info->signature == WizardSignature);
   return(sha2256_info->digestsize);
 }
 
@@ -367,15 +361,15 @@ WizardExport unsigned int GetSHA2256Digestsize(const SHA2256Info *sha2256_info)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  IntializeSHA2256() intializes the SHA2256 accumulator.
+%  InitializeSHA2256() initializes the SHA2256 accumulator.
 %
-%  The format of the DestroySHA2256Info method is:
+%  The format of the InitializeSHA2256 method is:
 %
-%      WizardBooleanType InitializeSHA2256Info(SHA2256Info *sha_info)
+%      WizardBooleanType InitializeSHA2256(SHA2256Info *sha_info)
 %
 %  A description of each parameter follows:
 %
-%    o sha_info: The cipher sha_info.
+%    o sha_info: The address of a structure of type SHA2256Info.
 %
 */
 WizardExport WizardBooleanType InitializeSHA2256(SHA2256Info *sha_info)
@@ -437,7 +431,7 @@ static inline unsigned int Trunc32(const unsigned int x)
   return((unsigned int) (x & 0xffffffffU));
 }
 
-static unsigned int RotateRight(const unsigned int x,const unsigned int n)
+static inline unsigned int RotateRight(const unsigned int x,const unsigned int n)
 {
   return(Trunc32((x >> n) | (x << (32-n))));
 }
@@ -449,16 +443,14 @@ static void TransformSHA2256(SHA2256Info *sha_info)
 #define Suma0(x)  (RotateRight(x,2) ^ RotateRight(x,13) ^ RotateRight(x,22))
 #define Suma1(x)  (RotateRight(x,6) ^ RotateRight(x,11) ^ RotateRight(x,25))
 
-  ssize_t
-    j;
-
-   ssize_t
-    i;
-
-   unsigned char
+  const unsigned char
     *p;
 
-  static unsigned int
+  ssize_t
+    i,
+    j;
+
+  static const unsigned int
     K[64] =
     {
       0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU,
@@ -485,52 +477,20 @@ static void TransformSHA2256(SHA2256Info *sha_info)
     F,
     G,
     H,
-    shift,
-    T,
     T1,
     T2,
     W[64];
 
-  shift=32;
+  /*
+    Load the block as 16 big-endian words (alignment and endian independent).
+  */
   p=GetStringInfoDatum(sha_info->message);
-  if (sha_info->lsb_first == WizardFalse)
-    {
-      if (sizeof(unsigned int) <= 4)
-        for (i=0; i < 16; i++)
-        {
-          T=(*((unsigned int *) p));
-          p+=4;
-          W[i]=Trunc32(T);
-        }
-      else
-        for (i=0; i < 16; i+=2)
-        {
-          T=(*((unsigned int *) p));
-          p+=8;
-          W[i]=Trunc32(T >> shift);
-          W[i+1]=Trunc32(T);
-        }
-    }
-  else
-    if (sizeof(unsigned int) <= 4)
-      for (i=0; i < 16; i++)
-      {
-        T=(*((unsigned int *) p));
-        p+=4;
-        W[i]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-      }
-    else
-      for (i=0; i < 16; i+=2)
-      {
-        T=(*((unsigned int *) p));
-        p+=8;
-        W[i]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-        T>>=shift;
-        W[i+1]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-      }
+  for (i=0; i < 16; i++)
+  {
+    W[i]=((unsigned int) p[0] << 24) | ((unsigned int) p[1] << 16) |
+      ((unsigned int) p[2] << 8) | (unsigned int) p[3];
+    p+=4;
+  }
   /*
     Copy accumulator to registers.
   */
@@ -579,7 +539,6 @@ static void TransformSHA2256(SHA2256Info *sha_info)
   F=0;
   G=0;
   H=0;
-  T=0;
   T1=0;
   T2=0;
   (void) memset(W,0,sizeof(W));
@@ -613,14 +572,12 @@ static void TransformSHA2256(SHA2256Info *sha_info)
 WizardExport WizardBooleanType UpdateSHA2256(SHA2256Info *sha_info,
   const StringInfo *message)
 {
-   size_t
-    i;
-
-   unsigned char
-    *p;
-
   size_t
+    i,
     n;
+
+  unsigned char
+    *p;
 
   unsigned int
     length;
@@ -630,12 +587,13 @@ WizardExport WizardBooleanType UpdateSHA2256(SHA2256Info *sha_info,
   */
   assert(sha_info != (SHA2256Info *) NULL);
   assert(sha_info->signature == WizardSignature);
+  assert(message != (const StringInfo *) NULL);
   n=GetStringInfoLength(message);
   length=Trunc32((unsigned int) (sha_info->low_order+(n << 3)));
   if (length < sha_info->low_order)
     sha_info->high_order++;
   sha_info->low_order=length;
-  sha_info->high_order+=(unsigned int) n >> 29;
+  sha_info->high_order+=(unsigned int) (n >> 29);
   p=GetStringInfoDatum(message);
   if (sha_info->offset != 0)
     {
@@ -660,11 +618,5 @@ WizardExport WizardBooleanType UpdateSHA2256(SHA2256Info *sha_info,
   }
   (void) CopyWizardMemory(GetStringInfoDatum(sha_info->message),p,n);
   sha_info->offset=n;
-  /*
-    Reset working registers.
-  */
-  i=0;
-  n=0;
-  length=0;
   return(WizardTrue);
 }
