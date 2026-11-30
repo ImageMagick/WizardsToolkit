@@ -36,26 +36,26 @@
 %  We provide these memory allocators:
 %
 %    AcquireCriticalMemory(): allocate a small memory request with
-%      AcquireMagickMemory(), however, on fail throw a fatal exception and exit.
-%      Free the memory reserve with RelinquishMagickMemory().
+%      AcquireWizardMemory(), however, on fail throw a fatal exception and exit.
+%      Free the memory reserve with RelinquishWizardMemory().
 %    AcquireAlignedMemory(): allocate a small memory request that is aligned
 %      on a cache line.  On fail, return NULL for possible recovery.
-%      Free the memory reserve with RelinquishMagickMemory().
-%    AcquireMagickMemory()/ResizeMagickMemory(): allocate a small to medium
+%      Free the memory reserve with RelinquishWizardMemory().
+%    AcquireWizardMemory()/ResizeWizardMemory(): allocate a small to medium
 %      memory request, typically with malloc()/realloc(). On fail, return NULL
 %      for possible recovery.  Free the memory reserve with
-%      RelinquishMagickMemory().
+%      RelinquishWizardMemory().
 %    AcquireQuantumMemory()/ResizeQuantumMemory(): allocate a small to medium
 %      memory request.  This is a secure memory allocator as it accepts two
 %      parameters, count and quantum, to ensure the request does not overflow.
 %      It also check to ensure the request does not exceed the maximum memory
 %      per the security policy.  Free the memory reserve with
-%      RelinquishMagickMemory().
+%      RelinquishWizardMemory().
 %    AcquireVirtualMemory(): allocate a large memory request either in heap,
 %      memory-mapped, or memory-mapped on disk depending on whether heap
 %      allocation fails or if the request exceeds the maximum memory policy.
 %      Free the memory reserve with RelinquishVirtualMemory().
-%    ResetMagickMemory(): fills the bytes of the memory area with a constant
+%    ResetWizardMemory(): fills the bytes of the memory area with a constant
 %      byte.
 %    
 %  In addition, we provide hooks for your own memory constructor/destructors.
@@ -98,12 +98,10 @@
 #define BlockFooter(block,size) \
   ((size_t *) ((char *) (block)+(size)-2*sizeof(size_t)))
 #define BlockHeader(block)  ((size_t *) (block)-1)
-#define BlockSize  4096
 #define BlockThreshold  1024
 #define MaxBlockExponent  16
 #define MaxBlocks ((BlockThreshold/(4*sizeof(size_t)))+MaxBlockExponent+1)
 #define MaxSegments  1024
-#define MemoryGuard  ((0xdeadbeef << 31)+0xdeafdeed)
 #define NextBlock(block)  ((char *) (block)+SizeOfBlock(block))
 #define NextBlockInList(block)  (*(void **) (block))
 #define PreviousBlock(block)  ((char *) (block)-(*((size_t *) (block)-2)))
@@ -207,6 +205,9 @@ static SemaphoreInfo
 
 static volatile DataSegmentInfo
   *free_segments = (DataSegmentInfo *) NULL;
+
+static volatile WizardBooleanType
+  memory_pool_ready = WizardFalse;
 
 /*
   Forward declarations.
@@ -318,7 +319,7 @@ WizardExport void *AcquireAlignedMemory(const size_t count,const size_t quantum)
 
 static inline size_t AllocationPolicy(size_t size)
 {
-   size_t
+  size_t
     blocksize;
 
   /*
@@ -346,7 +347,7 @@ static inline size_t AllocationPolicy(size_t size)
 
 static inline void InsertFreeBlock(void *block,const size_t i)
 {
-   void
+  void
     *next,
     *previous;
 
@@ -373,7 +374,7 @@ static inline void InsertFreeBlock(void *block,const size_t i)
 
 static inline void RemoveFreeBlock(void *block,const size_t i)
 {
-   void
+  void
     *next,
     *previous;
 
@@ -389,12 +390,17 @@ static inline void RemoveFreeBlock(void *block,const size_t i)
 
 static void *AcquireBlock(size_t size)
 {
-   size_t
+  size_t
     i;
 
-   void
+  void
     *block;
 
+  /*
+    Reject requests that would overflow when rounded up to a block size.
+  */
+  if (size > (((size_t) -1)-(7*sizeof(size_t)-1)))
+    return((void *) NULL);
   /*
     Find free block.
   */
@@ -585,7 +591,7 @@ WizardExport MemoryInfo *AcquireVirtualMemory(const size_t count,
 */
 WizardExport void *AcquireWizardMemory(const size_t size)
 {
-   void
+  void
     *memory;
 
 #if !defined(WIZARDSTOOLKIT_EMBEDDABLE_SUPPORT)
@@ -593,10 +599,10 @@ WizardExport void *AcquireWizardMemory(const size_t size)
 #else
   if (memory_semaphore == (SemaphoreInfo *) NULL)
     ActivateSemaphoreInfo(&memory_semaphore);
-  if (free_segments == (DataSegmentInfo *) NULL)
+  if (memory_pool_ready == WizardFalse)
     {
       LockSemaphoreInfo(memory_semaphore);
-      if (free_segments == (DataSegmentInfo *) NULL)
+      if (memory_pool_ready == WizardFalse)
         {
            ssize_t
             i;
@@ -614,6 +620,7 @@ WizardExport void *AcquireWizardMemory(const size_t size)
               memory_pool.segment_pool[i].next=(&memory_pool.segment_pool[i+1]);
           }
           free_segments=(&memory_pool.segment_pool[0]);
+          memory_pool_ready=WizardTrue;
         }
       UnlockSemaphoreInfo(memory_semaphore);
     }
@@ -700,28 +707,28 @@ WizardExport void *AcquireQuantumMemory(const size_t count,const size_t quantum)
 WizardExport void *CopyWizardMemory(void *destination,const void *source,
   const size_t size)
 {
-   const unsigned char
+  const unsigned char
     *p;
 
-   unsigned char
+  unsigned char
     *q;
 
   assert(destination != (void *) NULL);
   assert(source != (const void *) NULL);
   p=(const unsigned char *) source;
   q=(unsigned char *) destination;
-  if (((q+size) < p) || (q > (p+size)))
+  if (((q+size) <= p) || (q >= (p+size)))
     switch (size)
     {
       default: return(memcpy(destination,source,size));
-      case 8: *q++=(*p++);
-      case 7: *q++=(*p++);
-      case 6: *q++=(*p++);
-      case 5: *q++=(*p++);
-      case 4: *q++=(*p++);
-      case 3: *q++=(*p++);
-      case 2: *q++=(*p++);
-      case 1: *q++=(*p++);
+      case 8: *q++=(*p++); /* fall through */
+      case 7: *q++=(*p++); /* fall through */
+      case 6: *q++=(*p++); /* fall through */
+      case 5: *q++=(*p++); /* fall through */
+      case 4: *q++=(*p++); /* fall through */
+      case 3: *q++=(*p++); /* fall through */
+      case 2: *q++=(*p++); /* fall through */
+      case 1: *q++=(*p++); /* fall through */
       case 0: return(destination);
     }
   return(memmove(destination,source,size));
@@ -748,7 +755,7 @@ WizardExport void *CopyWizardMemory(void *destination,const void *source,
 WizardExport void DestroyWizardMemory(void)
 {
 #if defined(WIZARDSTOOLKIT_EMBEDDABLE_SUPPORT)
-   ssize_t
+  ssize_t
     i;
 
   if (memory_semaphore == (SemaphoreInfo *) NULL)
@@ -762,6 +769,7 @@ WizardExport void DestroyWizardMemory(void)
       (void) UnmapBlob(memory_pool.segments[i]->allocation,
         memory_pool.segments[i]->length);
   free_segments=(DataSegmentInfo *) NULL;
+  memory_pool_ready=WizardFalse;
   (void) ResetWizardMemory(&memory_pool,0,sizeof(memory_pool));
   UnlockSemaphoreInfo(memory_semaphore);
   RelinquishSemaphoreInfo(&memory_semaphore);
@@ -800,10 +808,10 @@ static WizardBooleanType ExpandHeap(size_t size)
   WizardBooleanType
     mapped;
 
-   ssize_t
+  ssize_t
     i;
 
-   void
+  void
     *block;
 
   size_t
@@ -812,8 +820,20 @@ static WizardBooleanType ExpandHeap(size_t size)
   void
     *segment;
 
+  if (size > (((size_t) -1)-(7*sizeof(size_t)-1)))
+    return(WizardFalse);
+  /*
+    Round the request up exactly as AcquireBlock() does so the new segment is
+    guaranteed to hold the block; previously a request just under a segment
+    multiple fit the segment but not the rounded block, and failed spuriously.
+  */
+  size=(size_t) (size+sizeof(size_t)+6*sizeof(size_t)-1) & -(4U*sizeof(size_t));
+  if (size > (((size_t) -1)-12*sizeof(size_t)-((size_t) SegmentSize-1)))
+    return(WizardFalse);
+  if ((memory_pool.number_segments >= MaxSegments) ||
+      (free_segments == (DataSegmentInfo *) NULL))
+    return(WizardFalse);
   blocksize=((size+12*sizeof(size_t))+SegmentSize-1) & -SegmentSize;
-  assert(memory_pool.number_segments < MaxSegments);
   segment=MapBlob(-1,IOMode,0,blocksize);
   mapped=segment != (void *) NULL ? WizardTrue : WizardFalse;
   if (segment == (void *) NULL)
@@ -1155,7 +1175,7 @@ WizardExport void *ResetWizardMemory(void *memory,int c,const size_t size)
 #if defined(WIZARDSTOOLKIT_EMBEDDABLE_SUPPORT)
 static inline void *ResizeBlock(void *block,size_t size)
 {
-   void
+  void
     *memory;
 
   if (block == (void *) NULL)
@@ -1174,7 +1194,7 @@ static inline void *ResizeBlock(void *block,size_t size)
 
 WizardExport void *ResizeWizardMemory(void *memory,const size_t size)
 {
-   void
+  void
     *block;
 
   if (memory == (void *) NULL)
@@ -1188,15 +1208,15 @@ WizardExport void *ResizeWizardMemory(void *memory,const size_t size)
   block=ResizeBlock(memory,size == 0 ? 1UL : size);
   if (block == (void *) NULL)
     {
-      if (ExpandHeap(size == 0 ? 1UL : size) == WizardFalse)
+      if (ExpandHeap(size == 0 ? 1UL : size) != WizardFalse)
+        block=ResizeBlock(memory,size == 0 ? 1UL : size);
+      if (block == (void *) NULL)
         {
           UnlockSemaphoreInfo(memory_semaphore);
           memory=RelinquishWizardMemory(memory);
           ThrowFatalException(ResourceFatalError,
             "memory allocation failed `%s'");
         }
-      block=ResizeBlock(memory,size == 0 ? 1UL : size);
-      assert(block != (void *) NULL);
     }
   UnlockSemaphoreInfo(memory_semaphore);
   memory=RelinquishWizardMemory(memory);
