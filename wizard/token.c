@@ -80,7 +80,7 @@ struct _TokenInfo
 %
 %  GetNextToken() gets a token from the token stream.  A token is defined as
 %  a sequence of characters delimited by whitespace (e.g. clip-path), a
-%  sequence delimited with quotes (.e.g "Quote me"), or a sequence enclosed in
+%  sequence delimited with quotes (e.g. "Quote me"), or a sequence enclosed in
 %  parenthesis (e.g. rgb(0,0,0)).  GetNextToken() also recognizes these
 %  separator characters: ':', '=', ',', and ';'.
 %
@@ -106,14 +106,23 @@ WizardExport void GetNextToken(const char *start,const char **end,
   double
     value;
 
-   const char
+  const char
     *p;
 
-   ssize_t
+  ssize_t
     i;
 
   assert(start != (const char *) NULL);
   assert(token != (char *) NULL);
+  if (extent == 0)
+    {
+      /*
+        No room for even the terminating NUL.
+      */
+      if (end != (const char **) NULL)
+        *end=start;
+      return;
+    }
   i=0;
   p=start;
   while ((isspace((int) ((unsigned char) *p)) != 0) && (*p != '\0'))
@@ -127,7 +136,7 @@ WizardExport void GetNextToken(const char *start,const char **end,
     case '`':
     case '{':
     {
-       char
+      char
         escape;
 
       switch (*p)
@@ -167,8 +176,18 @@ WizardExport void GetNextToken(const char *start,const char **end,
       char
         *q;
 
-      value=StringToDouble(p,&q);
-      (void) value;
+      /*
+        Only attempt a numeric parse when the token can start a number;
+        otherwise strtod()-style parsers split words such as "info" or "nano"
+        into the special values "inf" and "nan".
+      */
+      q=(char *) p;
+      if ((isdigit((int) ((unsigned char) *p)) != 0) || (*p == '.') ||
+          (*p == '+') || (*p == '-'))
+        {
+          value=StringToDouble(p,&q);
+          (void) value;
+        }
       if ((p != q) && (*p != ','))
         {
           for ( ; (p < q) && (*p != ','); p++)
@@ -205,6 +224,8 @@ WizardExport void GetNextToken(const char *start,const char **end,
             if ((*p == ')') && (*(p-1) != '\\'))
               break;
           }
+        if (*p == '\0')
+          break;  /* unterminated '(': do not step past the NUL */
       }
       break;
     }
@@ -212,15 +233,26 @@ WizardExport void GetNextToken(const char *start,const char **end,
   token[i]='\0';
   if (LocaleNCompare(token,"url(",4) == 0)
     {
-      ssize_t
+      size_t
+        length,
         offset;
 
+      /*
+        Strip the "url(" or "url(#" prefix and the closing parenthesis, if
+        present (the token is empty or truncated when "url(" is unterminated
+        or the token buffer is small).
+      */
       offset=4;
       if (token[offset] == '#')
         offset++;
-      i=(ssize_t) strlen(token);
-      (void) CopyWizardString(token,token+offset,WizardPathExtent);
-      token[i-offset-1]='\0';
+      length=strlen(token);
+      if (length >= offset)
+        {
+          (void) memmove(token,token+offset,length-offset+1);
+          length-=offset;
+          if ((length > 0) && (token[length-1] == ')'))
+            token[length-1]='\0';
+        }
     }
   while (isspace((int) ((unsigned char) *p)) != 0)
     p++;
@@ -272,6 +304,8 @@ WizardExport WizardBooleanType GlobExpression(const char *expression,
     return(WizardTrue);
   if (LocaleCompare(pattern,"*") == 0)
     return(WizardTrue);
+  if (expression == (const char *) NULL)
+    return(WizardFalse);
   /*
     Evaluate glob expression.
   */
@@ -288,7 +322,7 @@ WizardExport WizardBooleanType GlobExpression(const char *expression,
         WizardBooleanType
           status;
 
-        while (*pattern == '*') 
+        while (*pattern == '*')
           pattern++;
         status=WizardFalse;
         while ((*expression != '\0') && (status == WizardFalse))
@@ -328,7 +362,7 @@ WizardExport WizardBooleanType GlobExpression(const char *expression,
             {
               c=(*pattern);
               pattern+=2;
-              if (*pattern == ']')
+              if ((*pattern == ']') || (*pattern == '\0'))
                 {
                   done=WizardTrue;
                   break;
@@ -378,61 +412,66 @@ WizardExport WizardBooleanType GlobExpression(const char *expression,
       }
       case '{':
       {
-         const char
+        const char
           *p;
 
+        WizardBooleanType
+          found;
+
+        /*
+          Alternation, e.g. {png,jpg}: try each alternative in turn.  The
+          first one that matches wins, and matching resumes after the
+          closing brace.  An unterminated or non-matching group fails.
+        */
         pattern++;
-        while ((*pattern != '}') && (*pattern != '\0'))
+        found=WizardFalse;
+        while ((found == WizardFalse) && (*pattern != '\0'))
         {
           p=expression;
           match=WizardTrue;
-          while ((*p != '\0') && (*pattern != '\0') &&
-                 (*pattern != ',') && (*pattern != '}') &&
-                 (match != WizardFalse))
+          while ((*pattern != '\0') && (*pattern != ',') &&
+                 (*pattern != '}'))
           {
             if (*pattern == '\\')
-              pattern++;
-            match=(*pattern == *p) ? WizardTrue : WizardFalse;
-            p++;
+              {
+                pattern++;
+                if (*pattern == '\0')
+                  break;
+              }
+            if (match != WizardFalse)
+              {
+                match=(*pattern == *p) ? WizardTrue : WizardFalse;
+                if (match != WizardFalse)
+                  p++;
+              }
             pattern++;
           }
           if (*pattern == '\0')
-            {
-              match=WizardFalse;
-              done=WizardTrue;
-              break;
-            }
+            return(WizardFalse);  /* unterminated '{' */
           if (match != WizardFalse)
             {
-              expression=p;
-               while ((*pattern != '}') && (*pattern != '\0'))
-               {
-                 pattern++;
-                 if (*pattern == '\\')
-                   {
-                     pattern++;
-                     if (*pattern == '}')
-                       pattern++;
-                   }
-               }
-             }
-           else
-             {
-               while ((*pattern != '}') && (*pattern != ',') &&
-                      (*pattern != '\0'))
-               {
-                 pattern++;
-                 if (*pattern == '\\')
-                   {
-                     pattern++;
-                     if ((*pattern == '}') || (*pattern == ','))
-                       pattern++;
-                   }
-               }
-             }
-            if (*pattern != '\0')
+              /*
+                Skip any remaining alternatives up to the closing brace.
+              */
+              while ((*pattern != '}') && (*pattern != '\0'))
+              {
+                if ((*pattern == '\\') && (*(pattern+1) != '\0'))
+                  pattern++;
+                pattern++;
+              }
+              if (*pattern == '\0')
+                return(WizardFalse);  /* unterminated '{' */
               pattern++;
-          }
+              expression=p;
+              found=WizardTrue;
+              continue;
+            }
+          if (*pattern == '}')
+            return(WizardFalse);  /* no alternative matched */
+          pattern++;  /* skip ',' */
+        }
+        if (found == WizardFalse)
+          return(WizardFalse);
         break;
       }
       case '\\':
@@ -441,6 +480,7 @@ WizardExport WizardBooleanType GlobExpression(const char *expression,
         if (*pattern == '\0')
           break;
       }
+      /* fall through */
       default:
       {
         if (case_insensitive != WizardFalse)
@@ -463,7 +503,7 @@ WizardExport WizardBooleanType GlobExpression(const char *expression,
       }
     }
   }
-  while (*pattern == '*') 
+  while (*pattern == '*')
     pattern++;
   match=(*expression == '\0') && (*pattern == '\0') ? WizardTrue : WizardFalse;
   return(match);
@@ -484,12 +524,12 @@ WizardExport WizardBooleanType GlobExpression(const char *expression,
 %
 %  The format of the IsGlob method is:
 %
-%      WizardBooleanType IsGlob(const char *geometry)
+%      WizardBooleanType IsGlob(const char *path)
 %
 %  A description of each parameter follows:
 %
 %    o status: IsGlob() returns WizardTrue if the path specification contains
-%      a globbing patten.
+%      a globbing pattern.
 %
 %    o path: The path.
 %
@@ -499,9 +539,11 @@ WizardExport WizardBooleanType IsGlob(const char *path)
   WizardBooleanType
     status = WizardFalse;
 
-   const char
+  const char
     *p;
 
+  if (path == (const char *) NULL)
+    return(WizardFalse);
   if (IsPathAcessible(path) != WizardFalse)
     return(WizardFalse);
   for (p=path; *p != '\0'; p++)
