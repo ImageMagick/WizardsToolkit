@@ -96,9 +96,9 @@ static const unsigned char
     0x9c, 0x9d, 0x9e, 0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7,
     0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xb0, 0xb1, 0xb2, 0xb3,
     0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf,
-    0xc0, 0xe1, 0xe2, 0xe3, 0xe4, 0xc5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb,
-    0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7,
-    0xf8, 0xf9, 0xfa, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3,
+    0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb,
+    0xcc, 0xcd, 0xce, 0xcf, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7,
+    0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3,
     0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef,
     0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb,
     0xfc, 0xfd, 0xfe, 0xff,
@@ -116,11 +116,11 @@ static const unsigned char
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  AcquireString() returns an new extented string, containing a clone of the
+%  AcquireString() returns a new extended string, containing a clone of the
 %  given string.
 %
 %  An extended string is the string length, plus an extra WizardPathExtent space
-%  to allow for the string to be activally worked on.
+%  to allow for the string to be actively worked on.
 %
 %  The format of the AcquireString method is:
 %
@@ -537,7 +537,6 @@ WizardExport size_t ConcatenateWizardString(char *destination,
 %  The format of the ConfigureFileToStringInfo method is:
 %
 %      StringInfo *ConfigureFileToStringInfo(const char *filename)
-%        ExceptionInfo *exception)
 %
 %  A description of each parameter follows:
 %
@@ -603,12 +602,19 @@ WizardExport StringInfo *ConfigureFileToStringInfo(const char *filename)
       {
         count=read(file,string+i,(size_t) WizardMin(length-i,(size_t)
           SSIZE_MAX));
-        if (count <= 0)
+        if (count < 0)
           {
-            count=0;
+            /*
+              Retry only when interrupted; a stale errno must never turn an
+              early EOF into an endless loop.
+            */
             if (errno != EINTR)
               break;
+            count=0;
           }
+        else
+          if (count == 0)
+            break;
       }
       if (i < length)
         {
@@ -617,7 +623,7 @@ WizardExport StringInfo *ConfigureFileToStringInfo(const char *filename)
           return((StringInfo *) NULL);
         }
     }
-  string[length]='\0';
+  (void) memset(string+length,0,MaxCipherBlocksize*sizeof(*string));
   file=close(file)-1;
   string_info=AcquireStringInfo(0);
   (void) CopyWizardString(string_info->path,filename,WizardPathExtent);
@@ -690,9 +696,9 @@ WizardExport char *ConstantString(const char *source)
 %  ConcatenateStringInfo() concatenates the source string to the destination
 %  string.
 %
-%  The format of the ConcatentateStringInfo method is:
+%  The format of the ConcatenateStringInfo method is:
 %
-%      void ConcatentateStringInfo(StringInfo *string_info,
+%      void ConcatenateStringInfo(StringInfo *string_info,
 %        const StringInfo *source)
 %
 %  A description of each parameter follows:
@@ -706,28 +712,37 @@ WizardExport void ConcatenateStringInfo(StringInfo *string_info,
   const StringInfo *source)
 {
   size_t
-    length;
+    length,
+    source_length;
 
   WizardAssert(StringDomain,string_info != (StringInfo *) NULL);
   WizardAssert(StringDomain,string_info->signature == WizardSignature);
   WizardAssert(StringDomain,source != (const StringInfo *) NULL);
+  WizardAssert(StringDomain,source->signature == WizardSignature);
   length=string_info->length;
-  if (~length < source->length)
+  source_length=source->length;
+  if (~length < source_length)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
-  length+=source->length;
-  if (~length < WizardPathExtent)
+  if (~(length+source_length) < WizardPathExtent)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
-  string_info->length=length;
   if (string_info->datum == (unsigned char *) NULL)
     string_info->datum=(unsigned char *) AcquireQuantumMemory(length+
-      WizardPathExtent,sizeof(*string_info->datum));
+      source_length+WizardPathExtent,sizeof(*string_info->datum));
   else
     string_info->datum=(unsigned char *) ResizeQuantumMemory(
-      string_info->datum,OverAllocateMemory(length+WizardPathExtent),
-      sizeof(*string_info->datum));
+      string_info->datum,OverAllocateMemory(length+source_length+
+      WizardPathExtent),sizeof(*string_info->datum));
   if (string_info->datum == (unsigned char *) NULL)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
-  (void) memcpy(string_info->datum+length,source->datum,source->length);
+  /*
+    Append at the old end of the data (source may be string_info itself, in
+    which case source->datum already refers to the resized buffer).
+  */
+  if (source_length != 0)
+    (void) memcpy(string_info->datum+length,source->datum,source_length);
+  string_info->length=length+source_length;
+  (void) memset(string_info->datum+string_info->length,0,MaxCipherBlocksize*
+    sizeof(*string_info->datum));
 }
 
 /*
@@ -743,12 +758,12 @@ WizardExport void ConcatenateStringInfo(StringInfo *string_info,
 %
 %  CopyWizardString() copies the source string to the destination string.  The
 %  destination buffer is always null-terminated even if the string must be
-%  truncated.  The return value is the minimum of the  ource string length
-%  or the length parameter.
+%  truncated.  The return value is the length of the source string (as with
+%  strlcpy()); a return value >= length indicates truncation.
 %
 %  The format of the CopyWizardString method is:
 %
-%      size_t CopyWizardString(const char *destination,char *source,
+%      size_t CopyWizardString(char *destination,const char *source,
 %        const size_t length)
 %
 %  A description of each parameter follows:
@@ -803,6 +818,12 @@ WizardExport size_t CopyWizardString(char *destination,const char *source,
     }
   if (length != 0)
     *q='\0';
+  /*
+    Truncated (or zero-length destination): finish the scan so the return
+    value is the full source length, as with strlcpy().
+  */
+  while (*p++ != '\0')
+    ;
   return((size_t) (p-source-1));
 }
 
@@ -817,7 +838,7 @@ WizardExport size_t CopyWizardString(char *destination,const char *source,
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  DestroyString() destorys memory associated with a string.
+%  DestroyString() destroys memory associated with a string.
 %
 %  The format of the DestroyString method is:
 %
@@ -973,6 +994,9 @@ WizardExport StringInfo *FileToStringInfo(const char *filename,
   StringInfo
     *string_info;
 
+  unsigned char
+    *blob;
+
   WizardAssert(StringDomain,filename != (const char *) NULL);
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"%s",filename);
   WizardAssert(StringDomain,exception != (ExceptionInfo *) NULL);
@@ -981,13 +1005,36 @@ WizardExport StringInfo *FileToStringInfo(const char *filename,
   if (string_info->datum != (unsigned char *) NULL)
     string_info->datum=(unsigned char *) RelinquishWizardMemory(
       string_info->datum);
-  string_info->datum=(unsigned char *) FileToBlob(filename,extent,
-    &string_info->length,exception);
-  if (string_info->datum == (unsigned char *) NULL)
+  blob=(unsigned char *) FileToBlob(filename,extent,&string_info->length,
+    exception);
+  if (blob == (unsigned char *) NULL)
     {
+      string_info->length=0;
       string_info=DestroyStringInfo(string_info);
       return((StringInfo *) NULL);
     }
+  /*
+    Every StringInfo owns length+MaxCipherBlocksize zero-padded bytes (the
+    cipher code and CloneStringInfo/SplitStringInfo rely on it); a raw blob
+    only guarantees a terminator.
+  */
+  if (~string_info->length < MaxCipherBlocksize)
+    {
+      blob=(unsigned char *) RelinquishWizardMemory(blob);
+      string_info->length=0;
+      string_info=DestroyStringInfo(string_info);
+      return((StringInfo *) NULL);
+    }
+  string_info->datum=(unsigned char *) ResizeQuantumMemory(blob,
+    string_info->length+MaxCipherBlocksize,sizeof(*string_info->datum));
+  if (string_info->datum == (unsigned char *) NULL)
+    {
+      string_info->length=0;
+      string_info=DestroyStringInfo(string_info);
+      return((StringInfo *) NULL);
+    }
+  (void) memset(string_info->datum+string_info->length,0,MaxCipherBlocksize*
+    sizeof(*string_info->datum));
   return(string_info);
 }
 
@@ -1106,6 +1153,12 @@ WizardExport ssize_t FormatWizardSize(const WizardSizeType size,
 WizardExport ssize_t FormatWizardTime(const time_t time,const size_t length,
   char *timestamp)
 {
+  char
+    sign;
+
+  long
+    utc_offset;
+
   ssize_t
     count;
 
@@ -1113,10 +1166,9 @@ WizardExport ssize_t FormatWizardTime(const time_t time,const size_t length,
     gm_time,
     local_time;
 
-  time_t
-    timezone;
-
   assert(timestamp != (char *) NULL);
+  (void) memset(&local_time,0,sizeof(local_time));
+  (void) memset(&gm_time,0,sizeof(gm_time));
 #if defined(WIZARDSTOOLKIT_HAVE_LOCALTIME_R)
   (void) localtime_r(&time,&local_time);
 #else
@@ -1141,14 +1193,25 @@ WizardExport ssize_t FormatWizardTime(const time_t time,const size_t length,
       (void) memcpy(&gm_time,my_time,sizeof(gm_time));
   }
 #endif
-  timezone=(time_t) ((local_time.tm_min-gm_time.tm_min)/60+
-    local_time.tm_hour-gm_time.tm_hour+24*((local_time.tm_year-
-    gm_time.tm_year) != 0 ? (local_time.tm_year-gm_time.tm_year) :
-    (local_time.tm_yday-gm_time.tm_yday)));
+  /*
+    UTC offset in minutes, so fractional-hour zones (e.g. +05:30) are exact.
+  */
+  utc_offset=(long) (60*(local_time.tm_hour-gm_time.tm_hour+24*(
+    (local_time.tm_year-gm_time.tm_year) != 0 ?
+    (local_time.tm_year-gm_time.tm_year) :
+    (local_time.tm_yday-gm_time.tm_yday)))+
+    (local_time.tm_min-gm_time.tm_min));
+  sign='+';
+  if (utc_offset < 0)
+    {
+      sign='-';
+      utc_offset=(-utc_offset);
+    }
   count=FormatLocaleString(timestamp,length,
-    "%04d-%02d-%02dT%02d:%02d:%02d%+03ld:00",local_time.tm_year+1900,
+    "%04d-%02d-%02dT%02d:%02d:%02d%c%02ld:%02ld",local_time.tm_year+1900,
     local_time.tm_mon+1,local_time.tm_mday,local_time.tm_hour,
-    local_time.tm_min,local_time.tm_sec,(long) timezone);
+    local_time.tm_min,local_time.tm_sec,(int) sign,utc_offset/60,
+    utc_offset % 60);
   return(count);
 }
 
@@ -1199,9 +1262,9 @@ WizardExport char *GetEnvironmentValue(const char *name)
 %
 %  GetStringInfoCRC() returns the CRC-64 of a string.
 %
-%  The format of the GetStringInfo method is:
+%  The format of the GetStringInfoCRC method is:
 %
-%      WizardSizeType GetStringInfo(const StringInfo *string_info)
+%      WizardSizeType GetStringInfoCRC(const StringInfo *string_info)
 %
 %  A description of each parameter follows:
 %
@@ -1460,7 +1523,7 @@ WizardExport double InterpretSiPrefixValue(const char *string,char **sentinal)
             {
               if (q[1] == 'i')
                 {
-                  value*=pow(2.0,e/0.3);
+                  value*=pow(2.0,10.0*e/3.0);
                   q+=2;
                 }
               else
@@ -1568,7 +1631,7 @@ WizardExport void LocaleLower(char *string)
 
   assert(string != (char *) NULL);
   for (q=string; *q != '\0'; q++)
-    *q=(char) tolower((int) *q);
+    *q=(char) tolower((int) ((unsigned char) *q));
 }
 
 /*
@@ -1682,7 +1745,13 @@ WizardExport ssize_t PrintWizardString(FILE *file,const char *format,...)
   va_end(operands);
   if (length < 0)
     return(-1);
-  return((ssize_t) fwrite(string,(size_t) length,1,file));
+  /*
+    snprintf-style formatters report the untruncated length; never read past
+    the buffer.
+  */
+  if (length >= (ssize_t) WizardPathExtent)
+    length=(ssize_t) WizardPathExtent-1;
+  return((ssize_t) fwrite(string,sizeof(*string),(size_t) length,file));
 }
 
 /*
@@ -1866,19 +1935,33 @@ WizardExport void SetStringInfoDatum(StringInfo *string_info,
 WizardExport void SetStringInfoLength(StringInfo *string_info,
   const size_t length)
 {
+  size_t
+    old_length;
+
   WizardAssert(StringDomain,string_info != (StringInfo *) NULL);
   WizardAssert(StringDomain,string_info->signature == WizardSignature);
-  string_info->length=length;
   if (~length < MaxCipherBlocksize)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
+  old_length=string_info->length;
   if (string_info->datum == (unsigned char *) NULL)
-    string_info->datum=(unsigned char *) AcquireQuantumMemory(length+
-      MaxCipherBlocksize,sizeof(*string_info->datum));
+    {
+      old_length=0;
+      string_info->datum=(unsigned char *) AcquireQuantumMemory(length+
+        MaxCipherBlocksize,sizeof(*string_info->datum));
+    }
   else
     string_info->datum=(unsigned char *) ResizeQuantumMemory(string_info->datum,
       length+MaxCipherBlocksize,sizeof(*string_info->datum));
   if (string_info->datum == (unsigned char *) NULL)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
+  /*
+    Zero any newly exposed bytes.  The trailing cipher padding is left as is:
+    SplitStringInfo() deliberately carries it along with the data.
+  */
+  if (length > old_length)
+    (void) memset(string_info->datum+old_length,0,(length-old_length)*
+      sizeof(*string_info->datum));
+  string_info->length=length;
 }
 
 /*
@@ -1886,7 +1969,7 @@ WizardExport void SetStringInfoLength(StringInfo *string_info,
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   S e t S t r i n g I n f o D a t u m                                       %
+%   S e t S t r i n g I n f o P a t h                                         %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -1964,7 +2047,8 @@ WizardExport StringInfo *SplitStringInfo(StringInfo *string_info,
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  StringInfoToHexString() converts a string info string to a C string.
+%  StringInfoToHexString() converts a string info string to a hexadecimal
+%  C string.
 %
 %  The format of the StringInfoToHexString method is:
 %
@@ -1978,51 +2062,33 @@ WizardExport StringInfo *SplitStringInfo(StringInfo *string_info,
 WizardExport char *StringInfoToHexString(const StringInfo *string_info)
 {
   char
+    *q,
     *string;
 
-   const unsigned char
+  const unsigned char
     *p;
 
-   ssize_t
-    i;
-
-   unsigned char
-    *q;
-
   size_t
+    i,
     length;
 
-  unsigned char
-    hex_digits[16];
+  static const char
+    hex_digits[] = "0123456789abcdef";
 
+  WizardAssert(StringDomain,string_info != (StringInfo *) NULL);
+  WizardAssert(StringDomain,string_info->signature == WizardSignature);
   length=string_info->length;
   if (~length < WizardPathExtent)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
   string=(char *) AcquireQuantumMemory(length+WizardPathExtent,2*sizeof(*string));
   if (string == (char *) NULL)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
-  hex_digits[0]='0';
-  hex_digits[1]='1';
-  hex_digits[2]='2';
-  hex_digits[3]='3';
-  hex_digits[4]='4';
-  hex_digits[5]='5';
-  hex_digits[6]='6';
-  hex_digits[7]='7';
-  hex_digits[8]='8';
-  hex_digits[9]='9';
-  hex_digits[10]='a';
-  hex_digits[11]='b';
-  hex_digits[12]='c';
-  hex_digits[13]='d';
-  hex_digits[14]='e';
-  hex_digits[15]='f';
   p=string_info->datum;
-  q=(unsigned char *) string;
-  for (i=0; i < (ssize_t) string_info->length; i++)
+  q=string;
+  for (i=0; i < length; i++)
   {
-    *q++=hex_digits[(*p >> 4) & 0x0f]; 
-    *q++=hex_digits[*p & 0x0f]; 
+    *q++=hex_digits[(*p >> 4) & 0x0f];
+    *q++=hex_digits[*p & 0x0f];
     p++;
   }
   *q='\0';
@@ -2059,13 +2125,16 @@ WizardExport char *StringInfoToString(const StringInfo *string_info)
   size_t
     length;
 
+  WizardAssert(StringDomain,string_info != (StringInfo *) NULL);
+  WizardAssert(StringDomain,string_info->signature == WizardSignature);
   string=(char *) NULL;
   length=string_info->length;
   if (~length >= (WizardPathExtent-1))
     string=(char *) AcquireQuantumMemory(length+WizardPathExtent,sizeof(*string));
   if (string == (char *) NULL)
     return((char *) NULL);
-  (void) memcpy(string,(char *) string_info->datum,length*sizeof(*string));
+  if (length != 0)
+    (void) memcpy(string,(char *) string_info->datum,length*sizeof(*string));
   string[length]='\0';
   return(string);
 }
@@ -2171,10 +2240,10 @@ WizardExport char **StringToArgv(const char *text,int *argc)
               }
             p++;
           }
-        if (*p == quote)
-          p++;
-        continue;
-      }
+          if (*p == quote)
+            p++;
+          continue;
+        }
       p++;
     }
   }
@@ -2386,6 +2455,14 @@ WizardExport void StripString(char *message)
   if (q > p)
     if ((*q == '\'') || (*q == '"'))
       q--;
+  if (q < p)
+    {
+      /*
+        Nothing but whitespace and/or a lone quote.
+      */
+      *message='\0';
+      return;
+    }
   (void) memmove(message,p,(size_t) (q-p+1));
   message[q-p+1]='\0';
   for (p=message; *p != '\0'; p++)
@@ -2441,21 +2518,26 @@ WizardExport WizardBooleanType SubstituteString(char **string,
   ssize_t
     offset;
 
+  assert(string != (char **) NULL);
+  assert(search != (const char *) NULL);
+  assert(replace != (const char *) NULL);
   status=WizardFalse;
-  search_extent=0,
-  replace_extent=0;
-  for (p=strchr(*string,*search); p != (char *) NULL; p=strchr(p+1,*search))
+  if ((*string == (char *) NULL) || (*search == '\0'))
+    return(status);
+  search_extent=strlen(search);
+  replace_extent=strlen(replace);
+  p=strchr(*string,*search);
+  while (p != (char *) NULL)
   {
-    if (search_extent == 0)
-      search_extent=strlen(search);
     if (strncmp(p,search,search_extent) != 0)
-      continue;
+      {
+        p=strchr(p+1,*search);
+        continue;
+      }
     /*
       We found a match.
     */
     status=WizardTrue;
-    if (replace_extent == 0)
-      replace_extent=strlen(replace);
     if (replace_extent > search_extent)
       {
         /*
@@ -2471,13 +2553,18 @@ WizardExport WizardBooleanType SubstituteString(char **string,
         p=(*string)+offset;
       }
     /*
-      Replace string.
+      Replace string; the tail overlaps itself so it must be a memmove.
     */
     if (search_extent != replace_extent)
-      (void) CopyWizardMemory(p+replace_extent,p+search_extent,
+      (void) memmove(p+replace_extent,p+search_extent,
         strlen(p+search_extent)+1);
-    (void) CopyWizardMemory(p,replace,replace_extent);
-    p+=replace_extent-1;
+    if (replace_extent != 0)
+      (void) memcpy(p,replace,replace_extent);
+    /*
+      Resume after the replacement so it is never re-scanned.
+    */
+    p+=replace_extent;
+    p=strchr(p,*search);
   }
   return(status);
 }
