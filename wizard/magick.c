@@ -43,22 +43,22 @@
 #include "wizard/magick.h"
 #include "wizard/string_.h"
 /*
-  Global declaractions.
+  Global declarations.
 */
 unsigned char
   MagickWizard[4] =
   {
     (unsigned char) 0x45,
-		(unsigned char) 0x45,
+    (unsigned char) 0x45,
     (unsigned char) 0x53,
     (unsigned char) 0x7f
   },  /* EES\177 */
   WizardMagick[4] =
-	{
-	  (unsigned char) 0x7f,
-		(unsigned char) 0x53,
-		(unsigned char) 0x45,
-		(unsigned char) 0x45
+  {
+    (unsigned char) 0x7f,
+    (unsigned char) 0x53,
+    (unsigned char) 0x45,
+    (unsigned char) 0x45
   };  /* \177SEE */
 
 /*
@@ -77,11 +77,14 @@ unsigned char
 %
 %  The format of the GetWizardMagick method is:
 %
-%      StringInfo GetWizardMagick(const char *signature,const size_t length)
+%      StringInfo *GetWizardMagick(const unsigned char *signature,
+%        const size_t length)
 %
 %  A description of each parameter follows:
 %
 %    o signature: Derive the magick from this signature.
+%
+%    o length: The number of bytes in the signature.
 %
 %
 */
@@ -95,6 +98,7 @@ WizardExport StringInfo *GetWizardMagick(const unsigned char *signature,
     *magick,
     *tag;
 
+  assert(signature != (const unsigned char *) NULL);
   hash_info=AcquireHashInfo(SHA2256Hash);
   InitializeHash(hash_info);
   tag=AcquireStringInfo(length);
