@@ -59,6 +59,7 @@
 #define KeyringFiletype  "keyring"
 #define KeyringProtocolMajorVersion  1
 #define KeyringProtocolMinorVersion  1
+#define KeyringMaxFieldLength  1048576UL
 
 /*
   Typedef declarations.
@@ -83,6 +84,204 @@ struct _KeyringInfo
   size_t
     signature;
 };
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   R e s e t K e y r i n g R e c o r d                                       %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ResetKeyringRecord() releases the id, key, and nonce held by a keyring record.
+%
+%  The format of the ResetKeyringRecord method is:
+%
+%      void ResetKeyringRecord(KeyringInfo *record)
+%
+%  A description of each parameter follows:
+%
+%    o record: The keyring record.
+%
+*/
+static void ResetKeyringRecord(KeyringInfo *record)
+{
+  if (record->nonce != (StringInfo *) NULL)
+    record->nonce=DestroyStringInfo(record->nonce);
+  if (record->key != (StringInfo *) NULL)
+    record->key=DestroyStringInfo(record->key);
+  if (record->id != (StringInfo *) NULL)
+    record->id=DestroyStringInfo(record->id);
+}
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   R e a d K e y r i n g F i e l d                                           %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ReadKeyringField() reads one length-prefixed field from the keyring file.
+%  It returns NULL if the field is truncated or its length is implausible (a
+%  corrupt or hostile keyring must not be able to force a huge allocation).
+%
+%  The format of the ReadKeyringField method is:
+%
+%      StringInfo *ReadKeyringField(FileInfo *file_info)
+%
+%  A description of each parameter follows:
+%
+%    o file_info: The keyring file.
+%
+*/
+static StringInfo *ReadKeyringField(FileInfo *file_info)
+{
+  size_t
+    length;
+
+  StringInfo
+    *field;
+
+  length=0;
+  if (ReadFile32Bits(file_info,&length) == WizardFalse)
+    return((StringInfo *) NULL);
+  if (length > KeyringMaxFieldLength)
+    return((StringInfo *) NULL);
+  field=AcquireStringInfo(length);
+  if (ReadFileChunk(file_info,GetStringInfoDatum(field),
+      GetStringInfoLength(field)) == WizardFalse)
+    field=DestroyStringInfo(field);
+  return(field);
+}
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   R e a d K e y r i n g H e a d e r                                         %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ReadKeyringHeader() reads and verifies the keyring magick and file type.
+%
+%  The format of the ReadKeyringHeader method is:
+%
+%      WizardBooleanType ReadKeyringHeader(FileInfo *file_info)
+%
+%  A description of each parameter follows:
+%
+%    o file_info: The keyring file.
+%
+*/
+static WizardBooleanType ReadKeyringHeader(FileInfo *file_info)
+{
+  StringInfo
+    *filetype,
+    *magick,
+    *target;
+
+  WizardStatusType
+    status;
+
+  magick=GetWizardMagick(WizardMagick,sizeof(WizardMagick));
+  target=CloneStringInfo(magick);
+  status=ReadFileChunk(file_info,GetStringInfoDatum(target),
+    GetStringInfoLength(target));
+  if ((status != WizardFalse) && (CompareStringInfo(target,magick) != 0))
+    status=WizardFalse;
+  target=DestroyStringInfo(target);
+  magick=DestroyStringInfo(magick);
+  if (status == WizardFalse)
+    return(WizardFalse);
+  filetype=GetWizardMagick((unsigned char *) KeyringFiletype,
+    strlen(KeyringFiletype));
+  target=CloneStringInfo(filetype);
+  status=ReadFileChunk(file_info,GetStringInfoDatum(target),
+    GetStringInfoLength(target));
+  if ((status != WizardFalse) && (CompareStringInfo(target,filetype) != 0))
+    status=WizardFalse;
+  target=DestroyStringInfo(target);
+  filetype=DestroyStringInfo(filetype);
+  return(status != WizardFalse ? WizardTrue : WizardFalse);
+}
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   R e a d K e y r i n g R e c o r d                                         %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ReadKeyringRecord() reads one keyring record, the record signature having
+%  already been consumed.  On success the record owns its id, key, and nonce
+%  (release them with ResetKeyringRecord).  On failure nothing is left allocated.
+%
+%  The format of the ReadKeyringRecord method is:
+%
+%      WizardBooleanType ReadKeyringRecord(FileInfo *file_info,
+%        KeyringInfo *record)
+%
+%  A description of each parameter follows:
+%
+%    o file_info: The keyring file.
+%
+%    o record: Receives the protocol version, timestamp, id, key, and nonce.
+%
+*/
+static WizardBooleanType ReadKeyringRecord(FileInfo *file_info,
+  KeyringInfo *record)
+{
+  size_t
+    length;
+
+  WizardSizeType
+    timestamp;
+
+  WizardStatusType
+    status;
+
+  length=0;
+  timestamp=0;
+  status=ReadFile32Bits(file_info,&length);
+  status&=ReadFile16Bits(file_info,&record->protocol_major);
+  status&=ReadFile16Bits(file_info,&record->protocol_minor);
+  if (status == WizardFalse)
+    return(WizardFalse);
+  if (record->protocol_major > KeyringProtocolMajorVersion)
+    return(WizardFalse);
+  if ((record->protocol_major == 1) && (record->protocol_minor == 0))
+    timestamp=(WizardSizeType) length;
+  else
+    status&=ReadFile64Bits(file_info,&timestamp);
+  if (status == WizardFalse)
+    return(WizardFalse);
+  record->timestamp=(time_t) timestamp;
+  record->id=ReadKeyringField(file_info);
+  if (record->id != (StringInfo *) NULL)
+    record->key=ReadKeyringField(file_info);
+  if (record->key != (StringInfo *) NULL)
+    record->nonce=ReadKeyringField(file_info);
+  if (record->nonce == (StringInfo *) NULL)
+    {
+      ResetKeyringRecord(record);
+      return(WizardFalse);
+    }
+  return(WizardTrue);
+}
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -153,8 +352,8 @@ WizardExport KeyringInfo *AcquireKeyringInfo(const char *path)
 WizardExport KeyringInfo *DestroyKeyringInfo(KeyringInfo *keyring_info)
 {
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  WizardAssert(KeymapDomain,keyring_info != (KeyringInfo *) NULL);
-  WizardAssert(KeymapDomain,keyring_info->signature == WizardSignature);
+  WizardAssert(KeyringDomain,keyring_info != (KeyringInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info->signature == WizardSignature);
   if (keyring_info->nonce != (StringInfo *) NULL)
     keyring_info->nonce=DestroyStringInfo(keyring_info->nonce);
   if (keyring_info->key != (StringInfo *) NULL)
@@ -193,139 +392,65 @@ WizardExport KeyringInfo *DestroyKeyringInfo(KeyringInfo *keyring_info)
 %    o exception: Return any errors or warnings in this structure.
 %
 */
+
+static WizardBooleanType ThrowCorruptKeyring(const char *filename,
+  const char *function,const size_t line,FileInfo *file_info,
+  ExceptionInfo *exception)
+{
+  (void) ThrowWizardException(exception,filename,function,line,KeyringError,
+    "corrupt key ring file `%s'",GetFilePath(file_info));
+  (void) DestroyFileInfo(file_info,exception);
+  return(WizardFalse);
+}
+
 WizardExport WizardBooleanType ExportKeyringKey(KeyringInfo *keyring_info,
   ExceptionInfo *exception)
 {
   FileInfo
     *file_info;
 
-  WizardStatusType
-    status;
-
-  StringInfo
-    *filetype,
-    *id,
-    *key,
-    *magick,
-    *nonce,
-    *target;
+  KeyringInfo
+    record;
 
   size_t
-    length,
     signature;
 
-  WizardSizeType
-    timestamp;
-
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  WizardAssert(KeymapDomain,keyring_info != (KeyringInfo *) NULL);
-  WizardAssert(KeymapDomain,keyring_info->signature == WizardSignature);
-  WizardAssert(KeymapDomain,exception != (ExceptionInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info != (KeyringInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info->signature == WizardSignature);
+  WizardAssert(KeyringDomain,exception != (ExceptionInfo *) NULL);
+  if (keyring_info->id == (StringInfo *) NULL)
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
+        "unable to export key (the key id is not set)");
+      return(WizardFalse);
+    }
   file_info=AcquireFileInfo(keyring_info->path,KeyringFilename,ReadFileMode,
     exception);
   if (file_info == (FileInfo *) NULL)
     return(WizardFalse);
-  magick=GetWizardMagick(WizardMagick,sizeof(WizardMagick));
-  target=CloneStringInfo(magick);
-  status=ReadFileChunk(file_info,GetStringInfoDatum(target),
-    GetStringInfoLength(target));
-  if ((status == WizardFalse) || (CompareStringInfo(target,magick) != 0))
-    {
-      file_info=DestroyFileInfo(file_info,exception);
-      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-        "corrupt key ring file `%s'",GetFilePath(file_info));
-      return(WizardFalse);
-    }
-  magick=DestroyStringInfo(magick);
-  target=DestroyStringInfo(target);
-  filetype=GetWizardMagick((unsigned char *) KeyringFiletype,
-    strlen(KeyringFiletype));
-  target=CloneStringInfo(filetype);
-  status&=ReadFileChunk(file_info,GetStringInfoDatum(target),
-    GetStringInfoLength(target));
-  if ((status == WizardFalse) || (CompareStringInfo(target,filetype) != 0))
-    {
-      file_info=DestroyFileInfo(file_info,exception);
-      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-        "corrupt key ring file `%s'",GetFilePath(file_info));
-      return(WizardFalse);
-    }
-  filetype=DestroyStringInfo(filetype);
-  target=DestroyStringInfo(target);
+  if (ReadKeyringHeader(file_info) == WizardFalse)
+    return(ThrowCorruptKeyring(GetWizardModule(),file_info,exception));
+  (void) memset(&record,0,sizeof(record));
   signature=0;
-  length=0;
   while (ReadFile32Bits(file_info,&signature) != 0)
   {
     if (signature != WizardSignature)
+      return(ThrowCorruptKeyring(GetWizardModule(),file_info,exception));
+    if (ReadKeyringRecord(file_info,&record) == WizardFalse)
+      return(ThrowCorruptKeyring(GetWizardModule(),file_info,exception));
+    if (CompareStringInfo(keyring_info->id,record.id) == 0)
       {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
-      }
-    keyring_info->signature=signature;
-    status&=ReadFile32Bits(file_info,&length);
-    status&=ReadFile16Bits(file_info,&keyring_info->protocol_major);
-    status&=ReadFile16Bits(file_info,&keyring_info->protocol_minor);
-    if ((keyring_info->protocol_major == 1) &&
-        (keyring_info->protocol_minor == 0))
-      timestamp=(time_t) length;
-    else
-      status&=ReadFile64Bits(file_info,&timestamp);
-    keyring_info->timestamp=(time_t) timestamp;
-    status&=ReadFile32Bits(file_info,&length);
-    if (status == WizardFalse)
-      {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
-      }
-    id=AcquireStringInfo(length);
-    status&=ReadFileChunk(file_info,GetStringInfoDatum(id),
-      GetStringInfoLength(id));
-    status&=ReadFile32Bits(file_info,&length);
-    if (status == WizardFalse)
-      {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
-      }
-    key=AcquireStringInfo(length);
-    status&=ReadFileChunk(file_info,GetStringInfoDatum(key),
-      GetStringInfoLength(key));
-    status&=ReadFile32Bits(file_info,&length);
-    if (status == WizardFalse)
-      {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
-      }
-    nonce=AcquireStringInfo(length);
-    status&=ReadFileChunk(file_info,GetStringInfoDatum(nonce),
-      GetStringInfoLength(nonce));
-    if (CompareStringInfo(keyring_info->id,id) == 0)
-      {
-        SetKeyringKey(keyring_info,key);
-        SetKeyringNonce(keyring_info,nonce);
-        nonce=DestroyStringInfo(nonce);
-        key=DestroyStringInfo(key);
-        id=DestroyStringInfo(id);
+        keyring_info->protocol_major=record.protocol_major;
+        keyring_info->protocol_minor=record.protocol_minor;
+        keyring_info->timestamp=record.timestamp;
+        SetKeyringKey(keyring_info,record.key);
+        SetKeyringNonce(keyring_info,record.nonce);
+        ResetKeyringRecord(&record);
         file_info=DestroyFileInfo(file_info,exception);
         return(WizardTrue);
       }
-    nonce=DestroyStringInfo(nonce);
-    key=DestroyStringInfo(key);
-    id=DestroyStringInfo(id);
-    if (status == WizardFalse)
-      {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
-      }
+    ResetKeyringRecord(&record);
   }
   file_info=DestroyFileInfo(file_info,exception);
   return(WizardFalse);
@@ -439,9 +564,21 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
     offset;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  WizardAssert(KeymapDomain,keyring_info != (KeyringInfo *) NULL);
-  WizardAssert(KeymapDomain,keyring_info->signature == WizardSignature);
-  WizardAssert(KeymapDomain,exception != (ExceptionInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info != (KeyringInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info->signature == WizardSignature);
+  WizardAssert(KeyringDomain,exception != (ExceptionInfo *) NULL);
+  if ((keyring_info->id == (StringInfo *) NULL) ||
+      (keyring_info->key == (StringInfo *) NULL) ||
+      (keyring_info->nonce == (StringInfo *) NULL) ||
+      (GetStringInfoLength(keyring_info->id) > KeyringMaxFieldLength) ||
+      (GetStringInfoLength(keyring_info->key) > KeyringMaxFieldLength) ||
+      (GetStringInfoLength(keyring_info->nonce) > KeyringMaxFieldLength))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
+        "unable to import key (the id, key, and nonce must be set and no "
+        "longer than %lu bytes)",(unsigned long) KeyringMaxFieldLength);
+      return(WizardFalse);
+    }
   import_info=AcquireKeyringInfo(keyring_info->path);
   SetKeyringId(import_info,keyring_info->id);
   if (ExportKeyringKey(import_info,exception) != WizardFalse)
@@ -454,7 +591,7 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
       */
       id=StringInfoToHexString(keyring_info->id);
       (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-        "unable to import key `%s' (its already in the keyring): %s",id,
+        "unable to import key `%s' (it is already in the keyring): %s",id,
         keyring_info->path);
       id=DestroyString(id);
       import_info=DestroyKeyringInfo(import_info);
@@ -477,10 +614,10 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
   offset=lseek(GetFileDescriptor(file_info),0,SEEK_END);
   if (offset == -1)
     {
-      file_info=DestroyFileInfo(file_info,exception);
       (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
         "unable to seek keyring `%s': %s",GetFilePath(file_info),
         strerror(errno));
+      file_info=DestroyFileInfo(file_info,exception);
       return(WizardFalse);
     }
   status&=WriteFile32Bits(file_info,keyring_info->signature);
@@ -500,9 +637,13 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
   status&=WriteFileChunk(file_info,GetStringInfoDatum(keyring_info->nonce),
     length);
   if (status == WizardFalse)
-    (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-      "unable to write keyring `%s': %s",GetFilePath(file_info),
-      strerror(errno));
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
+        "unable to write keyring `%s': %s",GetFilePath(file_info),
+        strerror(errno));
+      file_info=DestroyFileInfo(file_info,exception);
+      return(WizardFalse);
+    }
   file_info=DestroyFileInfo(file_info,exception);
   return(WizardTrue);
 }
@@ -530,7 +671,7 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
 %
 %    o path: the keyring path.
 %
-%    o blob_ibfo: list the key properties to this blob.
+%    o keyring_blob: list the key properties to this blob.
 %
 %    o exception: Return any errors or warnings in this structure.
 %
@@ -556,25 +697,16 @@ WizardExport WizardBooleanType PrintKeyringProperties(const char *path,
   ssize_t
     count;
 
-  StringInfo
-    *filetype,
-    *id,
-    *key,
-    *magick,
-    *nonce,
-    *target;
-
   size_t
-    length;
-
-  WizardSizeType
-    timestamp;
+    length,
+    signature;
 
   WizardStatusType
     status;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
-  WizardAssert(KeymapDomain,exception != (ExceptionInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_blob != (BlobInfo *) NULL);
+  WizardAssert(KeyringDomain,exception != (ExceptionInfo *) NULL);
   file_info=AcquireFileInfo(path,KeyringFilename,ReadFileMode,exception);
   if (file_info == (FileInfo *) NULL)
     return(WizardTrue);
@@ -600,89 +732,30 @@ WizardExport WizardBooleanType PrintKeyringProperties(const char *path,
   count=WriteBlob(keyring_blob,length,(unsigned char *) keyring_rdf);
   keyring_rdf=DestroyString(keyring_rdf);
   if (count != (ssize_t) length)
-    ThrowFileException(exception,FileError,GetFilePath(file_info));
-  magick=GetWizardMagick(WizardMagick,sizeof(WizardMagick));
-  target=CloneStringInfo(magick);
-  status=ReadFileChunk(file_info,GetStringInfoDatum(target),
-    GetStringInfoLength(target));
-  if ((status == WizardFalse) || (CompareStringInfo(target,magick) != 0))
     {
+      ThrowFileException(exception,FileError,GetFilePath(file_info));
+      canonical_path=DestroyString(canonical_path);
       file_info=DestroyFileInfo(file_info,exception);
-      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-        "corrupt key ring file `%s'",GetFilePath(file_info));
       return(WizardFalse);
     }
-  magick=DestroyStringInfo(magick);
-  target=DestroyStringInfo(target);
-  filetype=GetWizardMagick((unsigned char *) KeyringFiletype,
-    strlen(KeyringFiletype));
-  target=CloneStringInfo(filetype);
-  status&=ReadFileChunk(file_info,GetStringInfoDatum(target),
-    GetStringInfoLength(target));
-  if ((status == WizardFalse) || (CompareStringInfo(target,filetype) != 0))
-    {
-      file_info=DestroyFileInfo(file_info,exception);
-      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-        "corrupt key ring file `%s'",GetFilePath(file_info));
-      return(WizardFalse);
-    }
-  filetype=DestroyStringInfo(filetype);
-  target=DestroyStringInfo(target);
-  length=0;
+  status=ReadKeyringHeader(file_info);
   (void) memset(&keyring_info,0,sizeof(keyring_info));
-  while (ReadFile32Bits(file_info,&keyring_info.signature) != 0)
+  signature=0;
+  while ((status != WizardFalse) &&
+         (ReadFile32Bits(file_info,&signature) != 0))
   {
-    if (keyring_info.signature != WizardSignature)
+    if (signature != WizardSignature)
       {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
+        status=WizardFalse;
+        break;
       }
-    status&=ReadFile32Bits(file_info,&length);
-    status&=ReadFile16Bits(file_info,&keyring_info.protocol_major);
-    status&=ReadFile16Bits(file_info,&keyring_info.protocol_minor);
-    if ((keyring_info.protocol_major == 1) &&
-        (keyring_info.protocol_minor == 0))
-      timestamp=(time_t) length;
-    else
-      status&=ReadFile64Bits(file_info,&timestamp);
-    keyring_info.timestamp=(time_t) timestamp;
-    status&=ReadFile32Bits(file_info,&length);
-    if (status == WizardFalse)
+    if (ReadKeyringRecord(file_info,&keyring_info) == WizardFalse)
       {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
+        status=WizardFalse;
+        break;
       }
-    id=AcquireStringInfo(length);
-    status&=ReadFileChunk(file_info,GetStringInfoDatum(id),
-      GetStringInfoLength(id));
-    status&=ReadFile32Bits(file_info,&length);
-    if (status == WizardFalse)
-      {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
-      }
-    key=AcquireStringInfo(length);
-    status&=ReadFileChunk(file_info,GetStringInfoDatum(key),
-      GetStringInfoLength(key));
-    status&=ReadFile32Bits(file_info,&length);
-    if (status == WizardFalse)
-      {
-        file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
-        return(WizardFalse);
-      }
-    nonce=AcquireStringInfo(length);
-    status&=ReadFileChunk(file_info,GetStringInfoDatum(nonce),
-      GetStringInfoLength(nonce));
     keyring_rdf=AcquireString("  <keyring:Key rdf:about=\"");
-    hex=StringInfoToHexString(id);
+    hex=StringInfoToHexString(keyring_info.id);
     (void) ConcatenateString(&keyring_rdf,hex);
     hex=DestroyString(hex);
     (void) ConcatenateString(&keyring_rdf,"\">\n");
@@ -691,7 +764,7 @@ WizardExport WizardBooleanType PrintKeyringProperties(const char *path,
     (void) ConcatenateString(&keyring_rdf,canonical_path);
     (void) ConcatenateString(&keyring_rdf,"\"/>\n");
     (void) ConcatenateString(&keyring_rdf,"    <keyring:nonce>");
-    hex=StringInfoToHexString(nonce);
+    hex=StringInfoToHexString(keyring_info.nonce);
     (void) ConcatenateString(&keyring_rdf,hex);
     hex=DestroyString(hex);
     (void) ConcatenateString(&keyring_rdf,"</keyring:nonce>\n");
@@ -701,27 +774,26 @@ WizardExport WizardBooleanType PrintKeyringProperties(const char *path,
     (void) ConcatenateString(&keyring_rdf,"</keyring:timestamp>\n");
     (void) ConcatenateString(&keyring_rdf,"    <keyring:protocol>");
     (void) FormatLocaleString(message,WizardPathExtent,"%u.%u",
-      keyring_info.protocol_major,(unsigned int) keyring_info.protocol_minor);
+      (unsigned int) keyring_info.protocol_major,
+      (unsigned int) keyring_info.protocol_minor);
     (void) ConcatenateString(&keyring_rdf,message);
     (void) ConcatenateString(&keyring_rdf,"</keyring:protocol>\n");
     (void) ConcatenateString(&keyring_rdf,"  </keyring:Key>\n");
+    ResetKeyringRecord(&keyring_info);
     length=strlen(keyring_rdf);
     count=WriteBlob(keyring_blob,length,(unsigned char *) keyring_rdf);
     keyring_rdf=DestroyString(keyring_rdf);
     if (count != (ssize_t) length)
-      ThrowFileException(exception,FileError,GetFilePath(file_info));
-    nonce=DestroyStringInfo(nonce);
-    key=DestroyStringInfo(key);
-    id=DestroyStringInfo(id);
-    if (status == WizardFalse)
       {
+        ThrowFileException(exception,FileError,GetFilePath(file_info));
+        canonical_path=DestroyString(canonical_path);
         file_info=DestroyFileInfo(file_info,exception);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "corrupt key ring file `%s'",GetFilePath(file_info));
         return(WizardFalse);
       }
   }
   canonical_path=DestroyString(canonical_path);
+  if (status == WizardFalse)
+    return(ThrowCorruptKeyring(GetWizardModule(),file_info,exception));
   file_info=DestroyFileInfo(file_info,exception);
   return(WizardTrue);
 }
@@ -752,11 +824,15 @@ WizardExport WizardBooleanType PrintKeyringProperties(const char *path,
 */
 WizardExport void SetKeyringId(KeyringInfo *keyring_info,const StringInfo *id)
 {
-  WizardAssert(KeymapDomain,keyring_info != (KeyringInfo *) NULL);
-  WizardAssert(KeymapDomain,keyring_info->signature == WizardSignature);
+  StringInfo
+    *clone;
+
+  WizardAssert(KeyringDomain,keyring_info != (KeyringInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info->signature == WizardSignature);
+  clone=CloneStringInfo(id);
   if (keyring_info->id != (StringInfo *) NULL)
     keyring_info->id=DestroyStringInfo(keyring_info->id);
-  keyring_info->id=CloneStringInfo(id);
+  keyring_info->id=clone;
 }
 
 /*
@@ -785,11 +861,15 @@ WizardExport void SetKeyringId(KeyringInfo *keyring_info,const StringInfo *id)
 */
 WizardExport void SetKeyringKey(KeyringInfo *keyring_info,const StringInfo *key)
 {
-  WizardAssert(KeymapDomain,keyring_info != (KeyringInfo *) NULL);
-  WizardAssert(KeymapDomain,keyring_info->signature == WizardSignature);
+  StringInfo
+    *clone;
+
+  WizardAssert(KeyringDomain,keyring_info != (KeyringInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info->signature == WizardSignature);
+  clone=CloneStringInfo(key);
   if (keyring_info->key != (StringInfo *) NULL)
     keyring_info->key=DestroyStringInfo(keyring_info->key);
-  keyring_info->key=CloneStringInfo(key);
+  keyring_info->key=clone;
 }
 
 /*
@@ -819,11 +899,15 @@ WizardExport void SetKeyringKey(KeyringInfo *keyring_info,const StringInfo *key)
 WizardExport void SetKeyringNonce(KeyringInfo *keyring_info,
   const StringInfo *nonce)
 {
-  WizardAssert(KeymapDomain,keyring_info != (KeyringInfo *) NULL);
-  WizardAssert(KeymapDomain,keyring_info->signature == WizardSignature);
+  StringInfo
+    *clone;
+
+  WizardAssert(KeyringDomain,keyring_info != (KeyringInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info->signature == WizardSignature);
+  clone=CloneStringInfo(nonce);
   if (keyring_info->nonce != (StringInfo *) NULL)
     keyring_info->nonce=DestroyStringInfo(keyring_info->nonce);
-  keyring_info->nonce=CloneStringInfo(nonce);
+  keyring_info->nonce=clone;
 }
 
 /*
@@ -852,7 +936,7 @@ WizardExport void SetKeyringNonce(KeyringInfo *keyring_info,
 */
 WizardExport void SetKeyringPath(KeyringInfo *keyring_info,const char *path)
 {
-  WizardAssert(KeymapDomain,keyring_info != (KeyringInfo *) NULL);
-  WizardAssert(KeymapDomain,keyring_info->signature == WizardSignature);
+  WizardAssert(KeyringDomain,keyring_info != (KeyringInfo *) NULL);
+  WizardAssert(KeyringDomain,keyring_info->signature == WizardSignature);
   (void) CloneString(&keyring_info->path,path);
 }
