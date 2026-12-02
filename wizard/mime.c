@@ -125,6 +125,9 @@ static WizardBooleanType
   IsMimeCacheInstantiated(ExceptionInfo *),
   LoadMimeCache(LinkedListInfo *,const char *,const char *,const size_t,
     ExceptionInfo *);
+
+static void
+  *DestroyMimeElement(void *);
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -156,14 +159,14 @@ static LinkedListInfo *AcquireMimeCache(const char *filename,
   ExceptionInfo *exception)
 {
   LinkedListInfo
-    *mime_cache;
+    *cache;
 
   WizardStatusType
     status;
 
-  mime_cache=NewLinkedList(0);
-  if (mime_cache == (LinkedListInfo *) NULL)
-    ThrowFatalException(ResourceFatalError,"memory allocation failed `%s`");
+  cache=NewLinkedList(0);
+  if (cache == (LinkedListInfo *) NULL)
+    ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
   status=WizardTrue;
 #if !defined(WIZARDSTOOLKIT_EMBEDDABLE_SUPPORT)
   {
@@ -174,19 +177,23 @@ static LinkedListInfo *AcquireMimeCache(const char *filename,
       *options;
 
     options=GetConfigureOptions(filename,exception);
-    option=(const StringInfo *) GetNextValueInLinkedList(options);
-    while (option != (const StringInfo *) NULL)
-    {
-      status&=LoadMimeCache(mime_cache,(const char *)
-        GetStringInfoDatum(option),GetStringInfoPath(option),0,exception);
-      option=(const StringInfo *) GetNextValueInLinkedList(options);
-    }
-    options=DestroyConfigureOptions(options);
+    if (options != (LinkedListInfo *) NULL)
+      {
+        option=(const StringInfo *) GetNextValueInLinkedList(options);
+        while (option != (const StringInfo *) NULL)
+        {
+          status&=LoadMimeCache(cache,(const char *)
+            GetStringInfoDatum(option),GetStringInfoPath(option),0,exception);
+          option=(const StringInfo *) GetNextValueInLinkedList(options);
+        }
+        options=DestroyConfigureOptions(options);
+      }
   }
 #endif
-  if (IsLinkedListEmpty(mime_cache) != WizardFalse)
-    status&=LoadMimeCache(mime_cache,MimeMap,"built-in",0,exception);
-  return(mime_cache);
+  if (IsLinkedListEmpty(cache) != WizardFalse)
+    status&=LoadMimeCache(cache,MimeMap,"built-in",0,exception);
+  (void) status;
+  return(cache);
 }
 
 /*
@@ -215,7 +222,9 @@ static LinkedListInfo *AcquireMimeCache(const char *filename,
 %      based on the filename (e.g. *.pdf returns application/pdf).
 %
 %    o magic: A binary string generally representing the first few characters
-%      of the image file or blob.
+%      of the image file or blob.  If NULL (or length is 0), only the filename
+%      patterns are consulted; if the filename is NULL as well, the first
+%      entry in the cache is returned.
 %
 %    o length: The length of the binary signature.
 %
@@ -231,20 +240,21 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
   EndianType
     endian;
 
-   const MimeInfo
+  const MimeInfo
     *p;
 
-   const unsigned char
+  const unsigned char
     *q;
-
-   ssize_t
-    i;
 
   size_t
     lsb_first;
 
   ssize_t
+    i,
     value;
+
+  WizardBooleanType
+    have_magic;
 
   assert(exception != (ExceptionInfo *) NULL);
   if (IsMimeCacheInstantiated(exception) == WizardFalse)
@@ -254,17 +264,18 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
   */
   mime_info=(const MimeInfo *) NULL;
   lsb_first=1;
+  have_magic=((magic != (const unsigned char *) NULL) && (length != 0)) ?
+    WizardTrue : WizardFalse;
   LockSemaphoreInfo(mime_semaphore);
   ResetLinkedListIterator(mime_cache);
   p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
-  if ((magic == (const unsigned char *) NULL) || (length == 0))
+  if ((have_magic == WizardFalse) && (filename == (const char *) NULL))
     {
       UnlockSemaphoreInfo(mime_semaphore);
       return(p);
     }
   while (p != (const MimeInfo *) NULL)
   {
-    assert(p->offset >= 0);
     if (mime_info != (const MimeInfo *) NULL)
       if (p->priority > mime_info->priority)
         {
@@ -278,11 +289,16 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
         p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
         continue;
       }
+    if ((have_magic == WizardFalse) || (p->offset < 0))
+      {
+        p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
+        continue;
+      }
     switch (p->data_type)
     {
       case ByteData:
       {
-        if ((size_t) (p->offset+4) > length)
+        if ((size_t) p->offset >= length)
           break;
         q=magic+p->offset;
         value=(ssize_t) (*q++);
@@ -293,14 +309,14 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
           }
         else
           {
-            if ((p->value & p->mask) == value)
+            if ((value & p->mask) == p->value)
               mime_info=p;
           }
         break;
       }
       case ShortData:
       {
-        if ((size_t) (p->offset+4) > length)
+        if ((length < 2) || ((size_t) p->offset > (length-2)))
           break;
         q=magic+p->offset;
         endian=p->endian;
@@ -309,12 +325,12 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
         if (endian == LSBEndian)
           {
             value=(ssize_t) (*q++);
-            value|=(*q++) << 8;
+            value|=((ssize_t) *q++) << 8;
           }
         else
           {
             value=(ssize_t) (*q++) << 8;
-            value|=(*q++);
+            value|=(ssize_t) (*q++);
           }
         if (p->mask == 0)
           {
@@ -323,14 +339,14 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
           }
         else
           {
-            if ((p->value & p->mask) == value)
+            if ((value & p->mask) == p->value)
               mime_info=p;
           }
         break;
       }
       case LongData:
       {
-        if ((size_t) (p->offset+4) > length)
+        if ((length < 4) || ((size_t) p->offset > (length-4)))
           break;
         q=magic+p->offset;
         endian=p->endian;
@@ -357,7 +373,7 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
           }
         else
           {
-            if ((p->value & p->mask) == value)
+            if ((value & p->mask) == p->value)
               mime_info=p;
           }
         break;
@@ -365,9 +381,12 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
       case StringData:
       default:
       {
+        if ((p->magic == (unsigned char *) NULL) || (p->length == 0))
+          break;
         for (i=0; i <= (ssize_t) p->extent; i++)
         {
-          if ((size_t) (p->offset+i+p->length) > length)
+          if (((size_t) (p->offset+i) > length) ||
+              (p->length > (length-(size_t) (p->offset+i))))
             break;
           if (memcmp(magic+p->offset+i,p->magic,p->length) == 0)
             {
@@ -380,9 +399,6 @@ WizardExport const MimeInfo *GetMimeInfo(const char *filename,
     }
     p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
   }
-  if (mime_info != (const MimeInfo *) NULL)
-    (void) InsertValueInLinkedList(mime_cache,0,
-      RemoveElementByValueFromLinkedList(mime_cache,p));
   UnlockSemaphoreInfo(mime_semaphore);
   return(mime_info);
 }
@@ -444,10 +460,10 @@ WizardExport const MimeInfo **GetMimeInfoList(const char *pattern,
   const MimeInfo
     **aliases;
 
-   const MimeInfo
+  const MimeInfo
     *p;
 
-   ssize_t
+  ssize_t
     i;
 
   /*
@@ -460,19 +476,22 @@ WizardExport const MimeInfo **GetMimeInfoList(const char *pattern,
   p=GetMimeInfo((char *) NULL,(unsigned char *) "*",0,exception);
   if (p == (const MimeInfo *) NULL)
     return((const MimeInfo **) NULL);
+  LockSemaphoreInfo(mime_semaphore);
   aliases=(const MimeInfo **) AcquireQuantumMemory((size_t)
     GetNumberOfElementsInLinkedList(mime_cache)+1UL,sizeof(*aliases));
   if (aliases == (const MimeInfo **) NULL)
-    return((const MimeInfo **) NULL);
+    {
+      UnlockSemaphoreInfo(mime_semaphore);
+      return((const MimeInfo **) NULL);
+    }
   /*
     Generate mime list.
   */
-  LockSemaphoreInfo(mime_semaphore);
   ResetLinkedListIterator(mime_cache);
   p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
   for (i=0; p != (const MimeInfo *) NULL; )
   {
-    if ((p->stealth == WizardFalse) &&
+    if ((p->stealth == WizardFalse) && (p->type != (char *) NULL) &&
         (GlobExpression(p->type,pattern,WizardFalse) != WizardFalse))
       aliases[i++]=p;
     p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
@@ -520,13 +539,17 @@ extern "C" {
 
 static int MimeCompare(const void *x,const void *y)
 {
-   char
-    *p,
-    *q;
+  const char
+    * const *p,
+    * const *q;
 
-  p=(char *) x;
-  q=(char *) y;
-  return(strcasecmp(p,q));
+  /*
+    qsort() hands us pointers to the array elements (char **), not the
+    strings themselves.
+  */
+  p=(const char * const *) x;
+  q=(const char * const *) y;
+  return(strcasecmp(*p,*q));
 }
 
 #if defined(__cplusplus) || defined(c_plusplus)
@@ -539,10 +562,10 @@ WizardExport char **GetMimeList(const char *pattern,
   char
     **aliases;
 
-   const MimeInfo
+  const MimeInfo
     *p;
 
-   ssize_t
+  ssize_t
     i;
 
   /*
@@ -555,16 +578,19 @@ WizardExport char **GetMimeList(const char *pattern,
   p=GetMimeInfo((char *) NULL,(unsigned char *) "*",0,exception);
   if (p == (const MimeInfo *) NULL)
     return((char **) NULL);
+  LockSemaphoreInfo(mime_semaphore);
   aliases=(char **) AcquireQuantumMemory((size_t)
     GetNumberOfElementsInLinkedList(mime_cache)+1UL,sizeof(*aliases));
   if (aliases == (char **) NULL)
-    return((char **) NULL);
-  LockSemaphoreInfo(mime_semaphore);
+    {
+      UnlockSemaphoreInfo(mime_semaphore);
+      return((char **) NULL);
+    }
   ResetLinkedListIterator(mime_cache);
   p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
   for (i=0; p != (const MimeInfo *) NULL; )
   {
-    if ((p->stealth == WizardFalse) &&
+    if ((p->stealth == WizardFalse) && (p->type != (char *) NULL) &&
         (GlobExpression(p->type,pattern,WizardFalse) != WizardFalse))
       aliases[i++]=ConstantString(p->type);
     p=(const MimeInfo *) GetNextValueInLinkedList(mime_cache);
@@ -826,13 +852,17 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
     if (attribute != (const char *) NULL)
       {
         if (depth > 200)
-          (void) ThrowWizardException(exception,GetWizardModule(),
-            ConfigureError,"include element nested too deeply `%s'",filename);
+          {
+            (void) ThrowWizardException(exception,GetWizardModule(),
+              ConfigureError,"include element nested too deeply `%s'",
+              filename);
+            status=WizardFalse;
+          }
         else
           {
             char
               path[WizardPathExtent],
-              *xml;
+              *include_xml;
 
             GetPathComponent(filename,HeadPath,path);
             if (*path != '\0')
@@ -842,11 +872,12 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
               (void) CopyWizardString(path,attribute,WizardPathExtent);
             else
               (void) ConcatenateWizardString(path,attribute,WizardPathExtent);
-            xml=FileToXML(path,~0UL);
-            if (xml != (char *) NULL)
+            include_xml=FileToXML(path,~0UL);
+            if (include_xml != (char *) NULL)
               {
-                status&=LoadMimeCache(mime_cache,xml,path,depth+1,exception);
-                xml=DestroyString(xml);
+                status&=LoadMimeCache(mime_cache,include_xml,path,depth+1,
+                  exception);
+                include_xml=DestroyString(include_xml);
               }
           }
       }
@@ -858,9 +889,13 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
     const char
       *attribute;
 
+    WizardBooleanType
+      invalid;
+
     /*
       Process mime element.
     */
+    invalid=WizardFalse;
     mime_info=(MimeInfo *) AcquireWizardMemory(sizeof(*mime_info));
     if (mime_info == (MimeInfo *) NULL)
       ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
@@ -887,9 +922,13 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
         const char
           *p;
 
-         unsigned char
+        unsigned char
           *q;
 
+        /*
+          Unescape the magic string.  The result is never longer than the
+          input, so the copy made by AcquireString() is always large enough.
+        */
         token=AcquireString(attribute);
         (void) SubstituteString((char **) &token,"&lt;","<");
         (void) SubstituteString((char **) &token,"&amp;","&");
@@ -901,25 +940,41 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
           if (*p == '\\')
             {
               p++;
-              if (isdigit((int) ((unsigned char) *p)) != 0)
+              if (*p == '\0')
                 {
-                  char
-                    *end;
+                  /*
+                    Trailing backslash: keep it literally, never read past
+                    the terminator.
+                  */
+                  *q++='\\';
+                  mime_info->length++;
+                  break;
+                }
+              if ((*p >= '0') && (*p <= '7'))
+                {
+                  ssize_t
+                    digits;
 
-                  *q++=(unsigned char) strtol(p,&end,8);
-                  p+=(end-p);
+                  unsigned int
+                    octal;
+
+                  octal=0;
+                  for (digits=0; (digits < 3) && (*p >= '0') && (*p <= '7');
+                       digits++)
+                    octal=(octal << 3) | (unsigned int) (*p++ - '0');
+                  *q++=(unsigned char) (octal & 0xff);
                   mime_info->length++;
                   continue;
                 }
               switch (*p)
               {
+                case 'a': *q='\a'; break;
                 case 'b': *q='\b'; break;
                 case 'f': *q='\f'; break;
                 case 'n': *q='\n'; break;
                 case 'r': *q='\r'; break;
                 case 't': *q='\t'; break;
                 case 'v': *q='\v'; break;
-                case 'a': *q='a'; break;
                 case '?': *q='\?'; break;
                 default: *q=(unsigned char) (*p); break;
               }
@@ -931,6 +986,7 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
           *q++=(unsigned char) (*p++);
           mime_info->length++;
         }
+        *q='\0';
         token=DestroyString(token);
         if (mime_info->data_type != StringData)
           mime_info->value=strtol((char *) mime_info->magic,(char **) NULL,0);
@@ -944,9 +1000,23 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
         char
           *c;
 
-        mime_info->offset=(WizardOffsetType) strtol(attribute,&c,0);
+        long
+          extent,
+          offset;
+
+        offset=strtol(attribute,&c,0);
+        if (offset < 0)
+          invalid=WizardTrue;
+        else
+          mime_info->offset=(WizardOffsetType) offset;
         if (*c == ':')
-          mime_info->extent=(size_t) strtol(c+1,(char **) NULL,0);
+          {
+            extent=strtol(c+1,(char **) NULL,0);
+            if (extent < 0)
+              invalid=WizardTrue;
+            else
+              mime_info->extent=(size_t) extent;
+          }
       }
     attribute=GetXMLTreeAttribute(mime,"pattern");
     if (attribute != (const char *) NULL)
@@ -960,10 +1030,27 @@ static WizardBooleanType LoadMimeCache(LinkedListInfo *mime_cache,
     attribute=GetXMLTreeAttribute(mime,"type");
     if (attribute != (const char *) NULL)
       mime_info->type=ConstantString(attribute);
-    status=AppendValueToLinkedList(mime_cache,mime_info);
-    if (status == WizardFalse)
-      (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
-        "memory allocation failed `%s'",filename);
+    if (mime_info->type == (char *) NULL)
+      invalid=WizardTrue;
+    if (invalid != WizardFalse)
+      {
+        /*
+          Reject malformed entries (negative offset/extent, missing type).
+        */
+        (void) ThrowWizardException(exception,GetWizardModule(),
+          ConfigureError,"invalid mime entry `%s'",filename);
+        status=WizardFalse;
+        mime_info=(MimeInfo *) DestroyMimeElement(mime_info);
+        mime=GetNextXMLTreeTag(mime);
+        continue;
+      }
+    if (AppendValueToLinkedList(mime_cache,mime_info) == WizardFalse)
+      {
+        (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+          "memory allocation failed `%s'",filename);
+        status=WizardFalse;
+        mime_info=(MimeInfo *) DestroyMimeElement(mime_info);
+      }
     mime=GetNextXMLTreeTag(mime);
   }
   mime_map=DestroyXMLTree(mime_map);
@@ -1082,10 +1169,11 @@ WizardExport char *WizardToMime(const char *wizard)
   ExceptionInfo
     *exception;
 
+  assert(wizard != (const char *) NULL);
   (void) FormatLocaleString(filename,WizardPathExtent,"file.%s",wizard);
   LocaleLower(filename);
   exception=AcquireExceptionInfo();
-  mime_info=GetMimeInfo(filename,(unsigned char *) " ",1,exception);
+  mime_info=GetMimeInfo(filename,(unsigned char *) NULL,0,exception);
   exception=DestroyExceptionInfo(exception);
   if (mime_info != (const MimeInfo *) NULL)
     return(ConstantString(GetMimeType(mime_info)));
