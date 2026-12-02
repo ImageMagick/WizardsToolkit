@@ -90,7 +90,7 @@ struct _AuthenticateInfo
 %
 %  A description of each parameter follows:
 %
-%    o authenticate: The authenticate type.
+%    o method: The authentication method.
 %
 %    o path: The keyring path.
 %
@@ -113,13 +113,19 @@ WizardExport AuthenticateInfo *AcquireAuthenticateInfo(
   {
     case SecretAuthenticateMethod:
     {
-      authenticate_info->handle=(AuthenticateInfo *) AcquireSecretInfo(path,
+      authenticate_info->handle=(void *) AcquireSecretInfo(path,
         hash,SecretKeyLength);
       break;
     }
     default:
       ThrowWizardFatalError(AuthenticateDomain,EnumerateError);
   }
+  if (authenticate_info->handle == (void *) NULL)
+    {
+      authenticate_info=(AuthenticateInfo *) RelinquishWizardMemory(
+        authenticate_info);
+      ThrowWizardFatalError(AuthenticateDomain,MemoryError);
+    }
   authenticate_info->timestamp=time((time_t *) NULL);
   authenticate_info->signature=WizardSignature;
   return(authenticate_info);
@@ -140,7 +146,7 @@ WizardExport AuthenticateInfo *AcquireAuthenticateInfo(
 %
 %  The format of the AuthenticateKey method is:
 %
-%      void AuthenticateKey(AuthenticateInfo *authenticate_info,
+%      WizardBooleanType AuthenticateKey(AuthenticateInfo *authenticate_info,
 %        ExceptionInfo *exception)
 %
 %  A description of each parameter follows:
@@ -162,7 +168,8 @@ WizardExport WizardBooleanType AuthenticateKey(
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
   WizardAssert(AuthenticateDomain,
-    authenticate_info->handle != (AuthenticateInfo *) NULL);
+    authenticate_info->handle != (void *) NULL);
+  WizardAssert(AuthenticateDomain,exception != (ExceptionInfo *) NULL);
   status=WizardFalse;
   switch (authenticate_info->method)
   {
@@ -213,7 +220,7 @@ WizardExport AuthenticateInfo *DestroyAuthenticateInfo(
     authenticate_info != (AuthenticateInfo *) NULL);
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
-  if (authenticate_info->handle != (AuthenticateInfo *) NULL)
+  if (authenticate_info->handle != (void *) NULL)
     switch (authenticate_info->method)
     {
       case SecretAuthenticateMethod:
@@ -269,7 +276,7 @@ WizardExport WizardBooleanType GenerateAuthenticateKey(
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
   WizardAssert(AuthenticateDomain,
-    authenticate_info->handle != (AuthenticateInfo *) NULL);
+    authenticate_info->handle != (void *) NULL);
   WizardAssert(AuthenticateDomain,exception != (ExceptionInfo *) NULL);
   status=WizardFalse;
   switch (authenticate_info->method)
@@ -316,13 +323,15 @@ WizardExport const StringInfo *GetAuthenticateId(
   const AuthenticateInfo *authenticate_info)
 {
   const StringInfo
-    *id;
+    *id=(const StringInfo *) NULL;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,
     authenticate_info != (AuthenticateInfo *) NULL);
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
+  WizardAssert(AuthenticateDomain,
+    authenticate_info->handle != (void *) NULL);
   switch (authenticate_info->method)
   {
     case SecretAuthenticateMethod:
@@ -367,13 +376,15 @@ WizardExport const StringInfo *GetAuthenticateKey(
   const AuthenticateInfo *authenticate_info)
 {
   const StringInfo
-    *key;
+    *key=(const StringInfo *) NULL;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,
     authenticate_info != (AuthenticateInfo *) NULL);
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
+  WizardAssert(AuthenticateDomain,
+    authenticate_info->handle != (void *) NULL);
   switch (authenticate_info->method)
   {
     case SecretAuthenticateMethod:
@@ -418,13 +429,15 @@ WizardExport size_t GetAuthenticateKeyLength(
   const AuthenticateInfo *authenticate_info)
 {
   size_t
-    key_length;
+    key_length=0;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,
     authenticate_info != (AuthenticateInfo *) NULL);
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
+  WizardAssert(AuthenticateDomain,
+    authenticate_info->handle != (void *) NULL);
   switch (authenticate_info->method)
   {
     case SecretAuthenticateMethod:
@@ -469,13 +482,15 @@ WizardExport const char *GetAuthenticatePassphrase(
   const AuthenticateInfo *authenticate_info)
 {
   const char
-    *passphrase;
+    *passphrase=(const char *) NULL;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,
     authenticate_info != (AuthenticateInfo *) NULL);
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
+  WizardAssert(AuthenticateDomain,
+    authenticate_info->handle != (void *) NULL);
   switch (authenticate_info->method)
   {
     case SecretAuthenticateMethod:
@@ -527,7 +542,7 @@ WizardExport void SetAuthenticateId(AuthenticateInfo *authenticate_info,
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
   WizardAssert(AuthenticateDomain,
-    authenticate_info->handle != (AuthenticateInfo *) NULL);
+    authenticate_info->handle != (void *) NULL);
   switch (authenticate_info->method)
   {
     case SecretAuthenticateMethod:
@@ -578,7 +593,7 @@ WizardExport void SetAuthenticateKeyLength(AuthenticateInfo *authenticate_info,
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
   WizardAssert(AuthenticateDomain,
-    authenticate_info->handle != (AuthenticateInfo *) NULL);
+    authenticate_info->handle != (void *) NULL);
   switch (authenticate_info->method)
   {
     case SecretAuthenticateMethod:
@@ -591,7 +606,7 @@ WizardExport void SetAuthenticateKeyLength(AuthenticateInfo *authenticate_info,
       break;
     }
     default:
-      break;
+      ThrowWizardFatalError(AuthenticateDomain,EnumerateError);
   }
 }
 
@@ -606,7 +621,7 @@ WizardExport void SetAuthenticateKeyLength(AuthenticateInfo *authenticate_info,
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  SetAuthenticatePassphrase() sets the authentication method key file.
+%  SetAuthenticatePassphrase() sets the authentication passphrase.
 %
 %  The format of the SetAuthenticatePassphrase method is:
 %
@@ -629,7 +644,7 @@ WizardExport void SetAuthenticatePassphrase(AuthenticateInfo *authenticate_info,
   WizardAssert(AuthenticateDomain,
     authenticate_info->signature == WizardSignature);
   WizardAssert(AuthenticateDomain,
-    authenticate_info->handle != (AuthenticateInfo *) NULL);
+    authenticate_info->handle != (void *) NULL);
   switch (authenticate_info->method)
   {
     case SecretAuthenticateMethod:
@@ -642,6 +657,6 @@ WizardExport void SetAuthenticatePassphrase(AuthenticateInfo *authenticate_info,
       break;
     }
     default:
-      break;
+      ThrowWizardFatalError(AuthenticateDomain,EnumerateError);
   }
 }
