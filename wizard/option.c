@@ -196,6 +196,7 @@ static const OptionInfo
     { "KeyLength", (ssize_t) WizardKeyLengthOptions },
     { "List", (ssize_t) WizardListOptions },
     { "Mode", (ssize_t) WizardModeOptions },
+    { "Resource", (ssize_t) WizardResourceOptions },
     { (char *) NULL, (ssize_t) WizardUndefinedOptions }
   },
   LogWizardEventOptions[] =
@@ -245,11 +246,13 @@ static const OptionInfo
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  GetWizardOptions() returns a list of options.
+%  GetWizardOptions() returns a NULL-terminated list of option mnemonics.  The
+%  caller owns the list and each string within it (see DestroyStringList()).
+%  NULL is returned if the option type is not recognized.
 %
 %  The format of the GetWizardOptions method is:
 %
-%      const char **GetWizardOptions(const WizardOption option)
+%      char **GetWizardOptions(const WizardOption option)
 %
 %  A description of each parameter follows:
 %
@@ -257,6 +260,9 @@ static const OptionInfo
 %
 */
 
+/*
+  Map an option type to its static table of option info.
+*/
 static const OptionInfo *GetOptionInfo(const WizardOption option)
 {
   switch (option)
@@ -288,7 +294,7 @@ WizardExport char **GetWizardOptions(const WizardOption option)
   const OptionInfo
     *option_info;
 
-   ssize_t
+  ssize_t
     i;
 
   option_info=GetOptionInfo(option);
@@ -316,7 +322,8 @@ WizardExport char **GetWizardOptions(const WizardOption option)
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
 %  IsWizardOption() returns WizardTrue if the option begins with a - or + and
-%  the first character that follows is alphanumeric.
+%  the first character that follows is alphabetic (so negative numbers such as
+%  "-1" are not treated as options).
 %
 %  The format of the IsWizardOption method is:
 %
@@ -332,10 +339,7 @@ WizardExport WizardBooleanType IsWizardOption(const char *option)
   assert(option != (const char *) NULL);
   if ((*option != '-') && (*option != '+'))
     return(WizardFalse);
-  if (strlen(option) == 1)
-    return(WizardFalse);
-  option++;
-  if (isalpha((int) ((unsigned char) *option)) == 0)
+  if (isalpha((int) ((unsigned char) option[1])) == 0)
     return(WizardFalse);
   return(WizardTrue);
 }
@@ -373,7 +377,7 @@ WizardExport WizardBooleanType ListWizardOptions(FILE *file,
   const OptionInfo
     *option_info;
 
-   ssize_t
+  ssize_t
     i;
 
   if (file == (FILE *) NULL)
@@ -423,22 +427,18 @@ WizardExport ssize_t ParseWizardOption(const WizardOption option,
   const WizardBooleanType list,const char *options)
 {
   char
+    *q,
     token[WizardPathExtent];
+
+  const char
+    *p;
 
   const OptionInfo
     *option_info;
 
   ssize_t
+    i,
     option_types;
-
-   char
-    *q;
-
-   const char
-    *p;
-
-   ssize_t
-    i;
 
   WizardBooleanType
     negate;
@@ -447,7 +447,7 @@ WizardExport ssize_t ParseWizardOption(const WizardOption option,
   if (option_info == (const OptionInfo *) NULL)
     return(-1);
   option_types=0;
-  for (p=options; p != (char *) NULL; p=strchr(p,','))
+  for (p=options; p != (const char *) NULL; p=strchr(p,','))
   {
     while (((isspace((int) ((unsigned char) *p)) != 0) || (*p == ',')) &&
            (*p != '\0'))
@@ -466,37 +466,32 @@ WizardExport ssize_t ParseWizardOption(const WizardOption option,
       *q++=(*p++);
     }
     *q='\0';
+    if (*token == '\0')
+      return(-1);
     for (i=0; option_info[i].mnemonic != (char *) NULL; i++)
-    {
       if (LocaleCompare(token,option_info[i].mnemonic) == 0)
-        {
-          if (*token == '!')
-            option_types=option_types &~ option_info[i].type;
-          else
-            option_types=option_types | option_info[i].type;
-          break;
-        }
-    }
+        break;
     if ((option_info[i].mnemonic == (char *) NULL) &&
-        ((strchr(token+1,'-') != (char *) NULL) || 
+        ((strchr(token+1,'-') != (char *) NULL) ||
          (strchr(token+1,'_') != (char *) NULL)))
       {
+        /*
+          Retry with embedded separators removed (e.g. key-length).
+        */
         while ((q=strchr(token+1,'-')) != (char *) NULL)
-          (void) CopyWizardString(q,q+1,WizardPathExtent-strlen(q));
+          (void) memmove(q,q+1,strlen(q));
         while ((q=strchr(token+1,'_')) != (char *) NULL)
-          (void) CopyWizardString(q,q+1,WizardPathExtent-strlen(q));
+          (void) memmove(q,q+1,strlen(q));
         for (i=0; option_info[i].mnemonic != (char *) NULL; i++)
           if (LocaleCompare(token,option_info[i].mnemonic) == 0)
-            {
-              if (*token == '!')
-                option_types=option_types &~ option_info[i].type;
-              else
-                option_types=option_types | option_info[i].type;
-              break;
-            }
+            break;
       }
     if (option_info[i].mnemonic == (char *) NULL)
       return(-1);
+    if (negate != WizardFalse)
+      option_types=option_types &~ option_info[i].type;
+    else
+      option_types=option_types | option_info[i].type;
     if (list == WizardFalse)
       break;
   }
@@ -534,7 +529,7 @@ WizardExport const char *WizardOptionToMnemonic(const WizardOption option,
   const OptionInfo
     *option_info;
 
-   ssize_t
+  ssize_t
     i;
 
   option_info=GetOptionInfo(option);
