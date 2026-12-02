@@ -196,16 +196,14 @@ static void TransformSignature(SignatureInfo *signature_info)
 #define Suma0(x)  (RotateRight(x,2) ^ RotateRight(x,13) ^ RotateRight(x,22))
 #define Suma1(x)  (RotateRight(x,6) ^ RotateRight(x,11) ^ RotateRight(x,25))
 
-  ssize_t
-    j;
-
-   ssize_t
-    i;
-
-   unsigned char
+  const unsigned char
     *p;
 
-  static size_t
+  ssize_t
+    i,
+    j;
+
+  static const size_t
     K[64] =
     {
       0x428a2f98UL, 0x71374491UL, 0xb5c0fbcfUL, 0xe9b5dba5UL, 0x3956c25bUL,
@@ -232,52 +230,21 @@ static void TransformSignature(SignatureInfo *signature_info)
     F,
     G,
     H,
-    shift,
-    T,
     T1,
     T2,
     W[64];
 
-  shift=32;
+  /*
+    Load the 16 message words as big-endian, independent of host byte order and
+    without type-punning the (possibly unaligned) message buffer.
+  */
   p=signature_info->message;
-  if (signature_info->lsb_first == WizardFalse)
-    {
-      if (sizeof(size_t) <= 4)
-        for (i=0; i < 16; i++)
-        {
-          T=(*((size_t *) p));
-          p+=4;
-          W[i]=Trunc32(T);
-        }
-      else
-        for (i=0; i < 16; i+=2)
-        {
-          T=(*((size_t *) p));
-          p+=8;
-          W[i]=Trunc32(T >> shift);
-          W[i+1]=Trunc32(T);
-        }
-    }
-  else
-    if (sizeof(size_t) <= 4)
-      for (i=0; i < 16; i++)
-      {
-        T=(*((size_t *) p));
-        p+=4;
-        W[i]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-      }
-    else
-      for (i=0; i < 16; i+=2)
-      {
-        T=(*((size_t *) p));
-        p+=8;
-        W[i]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-        T>>=shift;
-        W[i+1]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-      }
+  for (i=0; i < 16; i++)
+  {
+    W[i]=((size_t) p[0] << 24) | ((size_t) p[1] << 16) |
+      ((size_t) p[2] << 8) | (size_t) p[3];
+    p+=4;
+  }
   /*
     Copy digest to registers.
   */
@@ -348,11 +315,9 @@ static void TransformSignature(SignatureInfo *signature_info)
 WizardExport void UpdateSignature(SignatureInfo *signature_info,
   const unsigned char *message,const size_t length)
 {
-   ssize_t
-    i;
-
   size_t
     count,
+    i,
     n;
 
   /*
@@ -361,21 +326,23 @@ WizardExport void UpdateSignature(SignatureInfo *signature_info,
   assert(signature_info != (SignatureInfo *) NULL);
   assert(signature_info->signature == WizardSignature);
   n=(size_t) length;
+  if (n == 0)
+    return;
   count=Trunc32(signature_info->low_order+(n << 3));
   if (count < signature_info->low_order)
-    signature_info->high_order++;
+    signature_info->high_order=Trunc32(signature_info->high_order+1);
   signature_info->low_order=count;
-  signature_info->high_order+=(n >> 29);
+  signature_info->high_order=Trunc32(signature_info->high_order+(n >> 29));
   if (signature_info->offset != 0)
     {
-      i=WizardSignatureSize-signature_info->offset;
-      if (i > (ssize_t) n)
-        i=(ssize_t) n;
+      i=(size_t) (WizardSignatureSize-signature_info->offset);
+      if (i > n)
+        i=n;
       (void) CopyWizardMemory(signature_info->message+signature_info->offset,
-        message,(size_t) i);
+        message,i);
       n-=i;
       message+=i;
-      signature_info->offset+=i;
+      signature_info->offset+=(ssize_t) i;
       if (signature_info->offset != WizardSignatureSize)
         return;
       TransformSignature(signature_info);
