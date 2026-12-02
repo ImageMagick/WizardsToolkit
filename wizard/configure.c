@@ -88,6 +88,9 @@ static SemaphoreInfo
 /*
   Forward declarations.
 */
+static void
+  *DestroyConfigureElement(void *);
+
 static WizardBooleanType
   IsConfigureCacheInstantiated(ExceptionInfo *),
   LoadConfigureCache(LinkedListInfo *,const char *,const char *,const size_t,
@@ -114,7 +117,7 @@ static WizardBooleanType
 %
 %  A description of each parameter follows:
 %
-%    o filename: The font file name.
+%    o filename: The configure file name.
 %
 %    o exception: Return any errors or warnings in this structure.
 %
@@ -122,36 +125,32 @@ static WizardBooleanType
 static LinkedListInfo *AcquireConfigureCache(const char *filename,
   ExceptionInfo *exception)
 {
-  char
-    path[WizardPathExtent];
-
   const StringInfo
     *option;
 
   LinkedListInfo
-    *configure_cache,
+    *cache,
     *options;
 
-   ssize_t
+  ssize_t
     i;
-
-  WizardStatusType
-    status;
 
   /*
     Load built-in configure map.
   */
-  configure_cache=NewLinkedList(0);
-  if (configure_cache == (LinkedListInfo *) NULL)
+  cache=NewLinkedList(0);
+  if (cache == (LinkedListInfo *) NULL)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s`");
-  status=WizardTrue;
   for (i=0; i < (ssize_t) (sizeof(ConfigureMap)/sizeof(*ConfigureMap)); i++)
   {
     ConfigureInfo
       *configure_info;
 
-     const ConfigureMapInfo
+    const ConfigureMapInfo
       *p;
+
+    WizardBooleanType
+      status;
 
     p=ConfigureMap+i;
     configure_info=(ConfigureInfo *) AcquireWizardMemory(
@@ -168,27 +167,31 @@ static LinkedListInfo *AcquireConfigureCache(const char *filename,
     configure_info->value=(char *) p->value;
     configure_info->exempt=WizardTrue;
     configure_info->signature=WizardSignature;
-    status=AppendValueToLinkedList(configure_cache,configure_info);
+    status=AppendValueToLinkedList(cache,configure_info);
     if (status == WizardFalse)
-      (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
-        "memory allocation failed `%s'",strerror(errno));
+      {
+        (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+          "memory allocation failed `%s'",strerror(errno));
+        (void) DestroyConfigureElement(configure_info);
+      }
   }
   /*
     Load external configure map.
   */
-  *path='\0';
   options=GetConfigureOptions(filename,exception);
+  if (options == (LinkedListInfo *) NULL)
+    return(cache);
   option=(const StringInfo *) GetNextValueInLinkedList(options);
   while (option != (const StringInfo *) NULL)
   {
-    (void) CopyWizardString(path,GetStringInfoPath(option),WizardPathExtent);
-    status&=LoadConfigureCache(configure_cache,(const char *)
-      GetStringInfoDatum(option),GetStringInfoPath(option),0,exception);
+    (void) LoadConfigureCache(cache,(const char *) GetStringInfoDatum(option),
+      GetStringInfoPath(option),0,exception);
     option=(const StringInfo *) GetNextValueInLinkedList(options);
   }
   options=DestroyConfigureOptions(options);
-  return(configure_cache);
+  return(cache);
 }
+
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -237,7 +240,7 @@ WizardExport WizardBooleanType ConfigureComponentGenesis(void)
 
 static void *DestroyConfigureElement(void *configure_info)
 {
-   ConfigureInfo
+  ConfigureInfo
     *p;
 
   p=(ConfigureInfo *) configure_info;
@@ -280,13 +283,13 @@ WizardExport void ConfigureComponentTerminus(void)
 %  DestroyConfigureOptions() releases memory associated with an configure
 %  options.
 %
-%  The format of the DestroyProfiles method is:
+%  The format of the DestroyConfigureOptions method is:
 %
-%      LinkedListInfo *DestroyConfigureOptions(Image *image)
+%      LinkedListInfo *DestroyConfigureOptions(LinkedListInfo *options)
 %
 %  A description of each parameter follows:
 %
-%    o image: The image.
+%    o options: The configure options list.
 %
 */
 
@@ -333,7 +336,7 @@ WizardExport LinkedListInfo *DestroyConfigureOptions(LinkedListInfo *options)
 WizardExport const ConfigureInfo *GetConfigureInfo(const char *name,
   ExceptionInfo *exception)
 {
-   const ConfigureInfo
+  const ConfigureInfo
     *p;
 
   assert(exception != (ExceptionInfo *) NULL);
@@ -352,7 +355,7 @@ WizardExport const ConfigureInfo *GetConfigureInfo(const char *name,
     }
   while (p != (const ConfigureInfo *) NULL)
   {
-    if (strcasecmp(name,p->name) == 0)
+    if ((p->name != (char *) NULL) && (strcasecmp(name,p->name) == 0))
       break;
     p=(const ConfigureInfo *) GetNextValueInLinkedList(configure_cache);
   }
@@ -406,11 +409,17 @@ static int ConfigureInfoCompare(const void *x,const void *y)
     **p,
     **q;
 
-  p=(const ConfigureInfo **) x,
+  int
+    status;
+
+  p=(const ConfigureInfo **) x;
   q=(const ConfigureInfo **) y;
-  if (strcasecmp((*p)->path,(*q)->path) == 0)
-    return(strcasecmp((*p)->name,(*q)->name));
-  return(strcasecmp((*p)->path,(*q)->path));
+  status=strcasecmp((*p)->path != (char *) NULL ? (*p)->path : "",
+    (*q)->path != (char *) NULL ? (*q)->path : "");
+  if (status != 0)
+    return(status);
+  return(strcasecmp((*p)->name != (char *) NULL ? (*p)->name : "",
+    (*q)->name != (char *) NULL ? (*q)->name : ""));
 }
 
 #if defined(__cplusplus) || defined(c_plusplus)
@@ -423,10 +432,10 @@ WizardExport const ConfigureInfo **GetConfigureInfoList(const char *pattern,
   const ConfigureInfo
     **options;
 
-   const ConfigureInfo
+  const ConfigureInfo
     *p;
 
-   ssize_t
+  ssize_t
     i;
 
   /*
@@ -439,19 +448,22 @@ WizardExport const ConfigureInfo **GetConfigureInfoList(const char *pattern,
   p=GetConfigureInfo("*",exception);
   if (p == (const ConfigureInfo *) NULL)
     return((const ConfigureInfo **) NULL);
+  LockSemaphoreInfo(configure_semaphore);
   options=(const ConfigureInfo **) AcquireQuantumMemory((size_t)
     GetNumberOfElementsInLinkedList(configure_cache)+1UL,sizeof(*options));
   if (options == (const ConfigureInfo **) NULL)
-    return((const ConfigureInfo **) NULL);
+    {
+      UnlockSemaphoreInfo(configure_semaphore);
+      return((const ConfigureInfo **) NULL);
+    }
   /*
     Generate configure list.
   */
-  LockSemaphoreInfo(configure_semaphore);
   ResetLinkedListIterator(configure_cache);
   p=(const ConfigureInfo *) GetNextValueInLinkedList(configure_cache);
   for (i=0; p != (const ConfigureInfo *) NULL; )
   {
-    if ((p->stealth == WizardFalse) &&
+    if ((p->stealth == WizardFalse) && (p->name != (char *) NULL) &&
         (GlobExpression(p->name,pattern,WizardFalse) != WizardFalse))
       options[i++]=p;
     p=(const ConfigureInfo *) GetNextValueInLinkedList(configure_cache);
@@ -498,7 +510,7 @@ extern "C" {
 
 static int ConfigureCompare(const void *x,const void *y)
 {
-   char
+  char
     **p,
     **q;
 
@@ -517,10 +529,10 @@ WizardExport char **GetConfigureList(const char *pattern,
   char
     **options;
 
-   const ConfigureInfo
+  const ConfigureInfo
     *p;
 
-   ssize_t
+  ssize_t
     i;
 
   /*
@@ -534,17 +546,18 @@ WizardExport char **GetConfigureList(const char *pattern,
   if (p == (const ConfigureInfo *) NULL)
     return((char **) NULL);
   LockSemaphoreInfo(configure_semaphore);
-  UnlockSemaphoreInfo(configure_semaphore);
   options=(char **) AcquireQuantumMemory((size_t)
     GetNumberOfElementsInLinkedList(configure_cache)+1UL,sizeof(*options));
   if (options == (char **) NULL)
-    return((char **) NULL);
-  LockSemaphoreInfo(configure_semaphore);
+    {
+      UnlockSemaphoreInfo(configure_semaphore);
+      return((char **) NULL);
+    }
   ResetLinkedListIterator(configure_cache);
   p=(const ConfigureInfo *) GetNextValueInLinkedList(configure_cache);
   for (i=0; p != (const ConfigureInfo *) NULL; )
   {
-    if ((p->stealth == WizardFalse) &&
+    if ((p->stealth == WizardFalse) && (p->name != (char *) NULL) &&
         (GlobExpression(p->name,pattern,WizardFalse) != WizardFalse))
       options[i++]=ConstantString(p->name);
     p=(const ConfigureInfo *) GetNextValueInLinkedList(configure_cache);
@@ -606,6 +619,12 @@ WizardExport LinkedListInfo *GetConfigureOptions(const char *filename,
     Load XML from configuration files to linked-list.
   */
   options=NewLinkedList(0);
+  if (options == (LinkedListInfo *) NULL)
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+        "memory allocation failed `%s'",strerror(errno));
+      return((LinkedListInfo *) NULL);
+    }
   paths=GetConfigurePaths(filename,exception);
   if (paths != (LinkedListInfo *) NULL)
     {
@@ -618,7 +637,8 @@ WizardExport LinkedListInfo *GetConfigureOptions(const char *filename,
           "Searching for configure file: \"%s\"",path);
         xml=ConfigureFileToStringInfo(path);
         if (xml != (StringInfo *) NULL)
-          (void) AppendValueToLinkedList(options,xml);
+          if (AppendValueToLinkedList(options,xml) == WizardFalse)
+            xml=DestroyStringInfo(xml);
         element=(const char *) GetNextValueInLinkedList(paths);
       }
       paths=DestroyLinkedList(paths,RelinquishWizardMemory);
@@ -633,9 +653,11 @@ WizardExport LinkedListInfo *GetConfigureOptions(const char *filename,
       {
         xml=AcquireStringInfo(0);
         SetStringInfoLength(xml,strlen(blob)+1);
-        SetStringInfoDatum(xml,blob);
+        SetStringInfoDatum(xml,(const unsigned char *) blob);
+        blob=(char *) RelinquishWizardMemory(blob);
         SetStringInfoPath(xml,filename);
-        (void) AppendValueToLinkedList(options,xml);
+        if (AppendValueToLinkedList(options,xml) == WizardFalse)
+          xml=DestroyStringInfo(xml);
       }
   }
 #endif
@@ -689,14 +711,16 @@ WizardExport LinkedListInfo *GetConfigurePaths(const char *filename,
   assert(exception != (ExceptionInfo *) NULL);
   (void) CopyWizardString(path,filename,WizardPathExtent);
   paths=NewLinkedList(0);
+  if (paths == (LinkedListInfo *) NULL)
+    return((LinkedListInfo *) NULL);
   {
     char
       *configure_path;
 
-     char
+    char
       *q;
 
-     const char
+    const char
       *p;
 
     /*
@@ -705,9 +729,9 @@ WizardExport LinkedListInfo *GetConfigurePaths(const char *filename,
     configure_path=GetEnvironmentValue("WIZARD_CONFIGURE_PATH");
     if (configure_path != (char *) NULL)
       {
-        for (p=configure_path-1; p != (char *) NULL; )
+        for (p=configure_path; p != (char *) NULL; )
         {
-          (void) CopyWizardString(path,p+1,WizardPathExtent);
+          (void) CopyWizardString(path,p,WizardPathExtent);
           q=strchr(path,DirectoryListSeparator);
           if (q != (char *) NULL)
             *q='\0';
@@ -716,7 +740,9 @@ WizardExport LinkedListInfo *GetConfigurePaths(const char *filename,
             (void) ConcatenateWizardString(path,DirectorySeparator,
               WizardPathExtent);
           (void) AppendValueToLinkedList(paths,AcquireString(path));
-          p=strchr(p+1,DirectoryListSeparator);
+          p=strchr(p,DirectoryListSeparator);
+          if (p != (const char *) NULL)
+            p++;
         }
         configure_path=(char *) RelinquishWizardMemory(configure_path);
       }
@@ -731,16 +757,12 @@ WizardExport LinkedListInfo *GetConfigurePaths(const char *filename,
     WIZARDSTOOLKIT_SHARE_PATH));
 #endif
 #if defined(WIZARDSTOOLKIT_SHAREARCH_PATH)
-  (void) AppendValueToLinkedList(paths,ConstantString(
+  (void) AppendValueToLinkedList(paths,AcquireString(
     WIZARDSTOOLKIT_SHAREARCH_PATH));
 #endif
 #if defined(WIZARDSTOOLKIT_DOCUMENTATION_PATH)
   (void) AppendValueToLinkedList(paths,AcquireString(
     WIZARDSTOOLKIT_DOCUMENTATION_PATH));
-#endif
-#if defined(WIZARDSTOOLKIT_SHARE_PATH)
-  (void) AppendValueToLinkedList(paths,AcquireString(
-    WIZARDSTOOLKIT_SHARE_PATH));
 #endif
 #if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT) && !(defined(WIZARDSTOOLKIT_CONFIGURE_PATH) || defined(WIZARDSTOOLKIT_SHARE_PATH))
   {
@@ -769,7 +791,7 @@ WizardExport LinkedListInfo *GetConfigurePaths(const char *filename,
       Search under WIZARD_HOME.
     */
     home=GetEnvironmentValue("WIZARD_HOME");
-		if (home != (char *) NULL)
+    if (home != (char *) NULL)
       {
 #if !defined(WIZARDSTOOLKIT_POSIX_SUPPORT)
         (void) FormatLocaleString(path,WizardPathExtent,
@@ -835,13 +857,12 @@ WizardExport LinkedListInfo *GetConfigurePaths(const char *filename,
     if (home != (char *) NULL)
       {
         /*
-          Search $XDG_CONFIG_HOME/ImageMagick.
+          Search $XDG_CONFIG_HOME/WizardsToolkit.
         */
         (void) FormatLocaleString(path,WizardPathExtent,
-          "%s%sWizardsToolkit%s%s",home,DirectorySeparator,DirectorySeparator,
-          filename);
-        (void) AppendValueToLinkedList(paths,ConstantString(path));
-        home=DestroyString(home);
+          "%s%sWizardsToolkit%s",home,DirectorySeparator,DirectorySeparator);
+        (void) AppendValueToLinkedList(paths,AcquireString(path));
+        home=(char *) RelinquishWizardMemory(home);
       }
     home=GetEnvironmentValue("HOME");
     if (home != (char *) NULL)
@@ -985,9 +1006,6 @@ WizardExport WizardBooleanType ListConfigureInfo(FILE *file,
     **configure_info;
 
   ssize_t
-    j;
-
-   ssize_t
     i;
 
   size_t
@@ -1003,8 +1021,8 @@ WizardExport WizardBooleanType ListConfigureInfo(FILE *file,
   {
     if (configure_info[i]->stealth != WizardFalse)
       continue;
-    if ((path == (const char *) NULL) ||
-        (strcasecmp(path,configure_info[i]->path) != 0))
+    if ((path == (const char *) NULL) || (configure_info[i]->path ==
+        (char *) NULL) || (strcasecmp(path,configure_info[i]->path) != 0))
       {
         if (configure_info[i]->path != (char *) NULL)
           (void) fprintf(file,"\nPath: %s\n\n",configure_info[i]->path);
@@ -1016,10 +1034,7 @@ WizardExport WizardBooleanType ListConfigureInfo(FILE *file,
     name="unknown";
     if (configure_info[i]->name != (char *) NULL)
       name=configure_info[i]->name;
-    (void) fprintf(file,"%s",name);
-    for (j=(ssize_t) strlen(name); j <= 12; j++)
-      (void) fprintf(file," ");
-    (void) fprintf(file," ");
+    (void) fprintf(file,"%-13s ",name);
     value="unknown";
     if (configure_info[i]->value != (char *) NULL)
       value=configure_info[i]->value;
@@ -1091,7 +1106,7 @@ static WizardBooleanType LoadConfigureCache(LinkedListInfo *configure_cache,
   configure_map=NewXMLTree(xml,exception);
   if (configure_map == (XMLTreeInfo *) NULL)
     return(WizardFalse);
-  status=WizardFalse;
+  status=WizardTrue;
   include=GetXMLTreeChild(configure_map,"include");
   while (include != (XMLTreeInfo *) NULL)
   {
@@ -1102,23 +1117,26 @@ static WizardBooleanType LoadConfigureCache(LinkedListInfo *configure_cache,
     if (attribute != (const char *) NULL)
       {
         if (depth > 200)
-          (void) ThrowWizardException(exception,GetWizardModule(),
-            ConfigureError,"include element nested too deeply `%s'",filename);
+          {
+            (void) ThrowWizardException(exception,GetWizardModule(),
+              ConfigureError,"include element nested too deeply `%s'",filename);
+            status=WizardFalse;
+          }
         else
           {
             char
               path[WizardPathExtent],
-              *xml;
+              *include_xml;
 
             GetPathComponent(filename,HeadPath,path);
             if (*path != '\0')
               (void) ConcatenateWizardString(path,DirectorySeparator,
                 WizardPathExtent);
             (void) ConcatenateWizardString(path,attribute,WizardPathExtent);
-            xml=FileToXML(path,~0UL);
-            status&=LoadConfigureCache(configure_cache,xml,path,depth+1,
+            include_xml=FileToXML(path,~0UL);
+            status&=LoadConfigureCache(configure_cache,include_xml,path,depth+1,
               exception);
-            xml=(char *) RelinquishWizardMemory(xml);
+            include_xml=(char *) RelinquishWizardMemory(include_xml);
           }
       }
     include=GetNextXMLTreeTag(include);
@@ -1126,9 +1144,6 @@ static WizardBooleanType LoadConfigureCache(LinkedListInfo *configure_cache,
   configure=GetXMLTreeChild(configure_map,"configure");
   while (configure != (XMLTreeInfo *) NULL)
   {
-    const char
-      *attribute;
-
     /*
       Process configure element.
     */
@@ -1149,12 +1164,15 @@ static WizardBooleanType LoadConfigureCache(LinkedListInfo *configure_cache,
     attribute=GetXMLTreeAttribute(configure,"value");
     if (attribute != (const char *) NULL)
       configure_info->value=ConstantString(attribute);
-    status=AppendValueToLinkedList(configure_cache,configure_info);
-    if (status == WizardFalse)
-      (void) ThrowWizardException(exception,GetWizardModule(),
-        ResourceFatalError,"memory allocation failed `%s`",strerror(errno));
+    if (AppendValueToLinkedList(configure_cache,configure_info) == WizardFalse)
+      {
+        (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
+          "memory allocation failed `%s'",strerror(errno));
+        (void) DestroyConfigureElement(configure_info);
+        status=WizardFalse;
+      }
     configure=GetNextXMLTreeTag(configure);
   }
   configure_map=DestroyXMLTree(configure_map);
-  return(status != 0 ? WizardTrue : WizardFalse);
+  return(status != WizardFalse ? WizardTrue : WizardFalse);
 }
