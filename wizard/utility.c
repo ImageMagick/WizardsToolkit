@@ -51,6 +51,19 @@
 #if defined(WIZARDSTOOLKIT_HAVE_MACH_O_DYLD_H)
 #include <mach-o/dyld.h>
 #endif
+
+/*
+  Portability fallbacks for platforms (e.g. MSVC) lacking these definitions.
+*/
+#if !defined(F_OK)
+#define F_OK  0
+#endif
+#if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
+#define S_ISREG(mode)  (((mode) & S_IFMT) == S_IFREG)
+#endif
+#if !defined(S_ISDIR) && defined(S_IFMT) && defined(S_IFDIR)
+#define S_ISDIR(mode)  (((mode) & S_IFMT) == S_IFDIR)
+#endif
 
 /*
   Static declarations.
@@ -124,7 +137,7 @@ WizardExport void AppendFileExtension(const char *extension,char *filename)
 %
 %  The format of the Base64Decode method is:
 %
-%      unsigned char *Base64Decode(const char *source,length_t *length)
+%      unsigned char *Base64Decode(const char *source,size_t *length)
 %
 %  A description of each parameter follows:
 %
@@ -132,27 +145,38 @@ WizardExport void AppendFileExtension(const char *extension,char *filename)
 %
 %    o length: The number of bytes decoded.
 %
+%  The returned buffer is allocated with AcquireQuantumMemory() and must be
+%  released by the caller with RelinquishWizardMemory().
+%
 */
 WizardExport unsigned char *Base64Decode(const char *source,size_t *length)
 {
-  int
-    state;
-
-   const char
+  const char
     *p,
     *q;
 
-   size_t
+  int
+    state;
+
+  size_t
     i;
 
   unsigned char
     *decode;
 
+  unsigned int
+    value;
+
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   assert(source != (char *) NULL);
   assert(length != (size_t *) NULL);
   *length=0;
-  decode=(unsigned char *) AcquireQuantumMemory((strlen(source)+3)/4,
+  /*
+    Every 4 Base64 characters decode to at most 3 bytes.  The extra quantum
+    guarantees a valid (empty) buffer for empty input and keeps the trailing
+    partial-byte slot decode[i] in bounds without relying on allocator slack.
+  */
+  decode=(unsigned char *) AcquireQuantumMemory(((strlen(source)+3)/4)+1,
     3*sizeof(*decode));
   if (decode == (unsigned char *) NULL)
     return((unsigned char *) NULL);
@@ -164,37 +188,38 @@ WizardExport unsigned char *Base64Decode(const char *source,size_t *length)
       continue;
     if (*p == '=')
       break;
-    q=strchr(Base64,*p);
+    q=strchr(Base64,(int) *p);
     if (q == (char *) NULL)
       {
         decode=(unsigned char *) RelinquishWizardMemory(decode);
         return((unsigned char *) NULL);  /* non-Base64 character */
       }
+    value=(unsigned int) (q-Base64);
     switch (state)
     {
       case 0:
       {
-        decode[i]=(q-Base64) << 2;
+        decode[i]=(unsigned char) (value << 2);
         state++;
         break;
       }
       case 1:
       {
-        decode[i++]|=(q-Base64) >> 4;
-        decode[i]=((q-Base64) & 0x0f) << 4;
+        decode[i++]|=(unsigned char) (value >> 4);
+        decode[i]=(unsigned char) ((value & 0x0f) << 4);
         state++;
         break;
       }
       case 2:
       {
-        decode[i++]|=(q-Base64) >> 2;
-        decode[i]=((q-Base64) & 0x03) << 6;
+        decode[i++]|=(unsigned char) (value >> 2);
+        decode[i]=(unsigned char) ((value & 0x03) << 6);
         state++;
         break;
       }
-      case 3:
+      default:
       {
-        decode[i++]|=(q-Base64);
+        decode[i++]|=(unsigned char) value;
         state=0;
         break;
       }
@@ -237,6 +262,7 @@ WizardExport unsigned char *Base64Decode(const char *source,size_t *length)
             }
           p++;
         }
+        /* fall through */
         case 3:
         {
           for ( ; *p != '\0'; p++)
@@ -245,11 +271,15 @@ WizardExport unsigned char *Base64Decode(const char *source,size_t *length)
                 decode=(unsigned char *) RelinquishWizardMemory(decode);
                 return((unsigned char *) NULL);
               }
+          /*
+            Unused trailing bits must be zero.
+          */
           if ((int) decode[i] != 0)
             {
               decode=(unsigned char *) RelinquishWizardMemory(decode);
               return((unsigned char *) NULL);
             }
+          break;
         }
         default:
           break;
@@ -273,7 +303,8 @@ WizardExport unsigned char *Base64Decode(const char *source,size_t *length)
 %  Base64Encode() encodes arbitrary binary data to Base64 encoded format as
 %  described by the "Base64 Content-Transfer-Encoding" section of RFC 2045 and
 %  returns the result as a null-terminated ASCII string.  NULL is returned if
-%  a memory allocation failure occurs.
+%  a memory allocation failure occurs.  An empty blob yields an empty string.
+%  The result must be released by the caller with RelinquishWizardMemory().
 %
 %  The format of the Base64Encode method is:
 %
@@ -295,47 +326,49 @@ WizardExport char *Base64Encode(const unsigned char *blob,
   char
     *encode;
 
-   const unsigned char
-    *p;
-
-   size_t
-    i;
-
   size_t
+    blocks,
+    i,
+    n,
     quantum,
     remainder;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   assert(blob != (const unsigned char *) NULL);
-  assert(blob_length != 0);
   assert(encode_length != (size_t *) NULL);
   *encode_length=0;
-  quantum=4*blob_length/3+4;
+  /*
+    Exactly 4 output characters per 3 input bytes (rounded up), plus the
+    terminating NUL.  Guard the arithmetic against size_t overflow.
+  */
+  blocks=blob_length/3+(((blob_length % 3) != 0) ? 1 : 0);
+  if (blocks > ((((size_t) -1)-1)/4))
+    return((char *) NULL);
+  quantum=4*blocks+1;
   encode=(char *) AcquireQuantumMemory(quantum,sizeof(*encode));
   if (encode == (char *) NULL)
     return((char *) NULL);
   i=0;
-  for (p=blob; p < (blob+blob_length-2); p+=3)
+  for (n=0; (blob_length-n) >= 3; n+=3)
   {
+    const unsigned char
+      *p;
+
+    p=blob+n;
     encode[i++]=Base64[(int) (*p >> 2)];
     encode[i++]=Base64[(int) (((*p & 0x03) << 4)+(*(p+1) >> 4))];
     encode[i++]=Base64[(int) (((*(p+1) & 0x0f) << 2)+(*(p+2) >> 6))];
     encode[i++]=Base64[(int) (*(p+2) & 0x3f)];
   }
-  remainder=blob_length % 3;
+  remainder=blob_length-n;
   if (remainder != 0)
     {
-      ssize_t
-        j;
-
       unsigned char
         code[3];
 
-      code[0]='\0';
-      code[1]='\0';
+      code[0]=blob[n];
+      code[1]=(remainder > 1) ? blob[n+1] : (unsigned char) '\0';
       code[2]='\0';
-      for (j=0; j < (ssize_t) remainder; j++)
-        code[j]=(*p++);
       encode[i++]=Base64[(int) (code[0] >> 2)];
       encode[i++]=Base64[(int) (((code[0] & 0x03) << 4)+(code[1] >> 4))];
       if (remainder == 1)
@@ -370,18 +403,32 @@ WizardExport char *Base64Encode(const unsigned char *blob,
 %
 %  A description of each parameter follows:
 %
-%    o path:  The path.
+%    o path:  The path.  It is modified in place and must be a writable buffer
+%      of at least WizardPathExtent bytes.
 %
 %    o components:  The number of components to chop.
 %
 */
 WizardExport void ChopPathComponents(char *path,const size_t components)
 {
-   ssize_t
+  char
+    head[WizardPathExtent];
+
+  size_t
     i;
 
-  for (i=0; i < (ssize_t) components; i++)
-    GetPathComponent(path,HeadPath,path);
+  assert(path != (char *) NULL);
+  for (i=0; i < components; i++)
+  {
+    if (*path == '\0')
+      break;
+    /*
+      Use a distinct output buffer: GetPathComponent() copies its input into
+      its output before editing it, and source/destination must not overlap.
+    */
+    GetPathComponent(path,HeadPath,head);
+    (void) CopyWizardString(path,head,WizardPathExtent);
+  }
 }
 
 /*
@@ -407,9 +454,10 @@ WizardExport void ChopPathComponents(char *path,const size_t components)
 %    o path: Specifies a pointer to a character array that contains the
 %      file path.
 %
-%    o type: Specififies which file path component to return.
+%    o type: Specifies which file path component to return.
 %
-%    o component: The selected file path component is returned here.
+%    o component: The selected file path component is returned here.  It must
+%      be a writable buffer of at least WizardPathExtent bytes.
 %
 */
 WizardExport void GetPathComponent(const char *path,PathType type,
@@ -417,11 +465,9 @@ WizardExport void GetPathComponent(const char *path,PathType type,
 {
   char
     filesystem[WizardPathExtent],
-    subnode[WizardPathExtent],
-    *q;
-
-   char
-    *p;
+    *p,
+    *q,
+    subnode[WizardPathExtent];
 
   /*
     Get basename of client.
@@ -439,7 +485,7 @@ WizardExport void GetPathComponent(const char *path,PathType type,
   for (p=component; *p != '\0'; p++)
     if ((*p == ':') && (IsDirectory(path) < 0) &&
         (IsPathAcessible(path) == WizardFalse))
-      {     
+      {
         /*
           Look for filesystem specification (e.g. c:/documents).
         */
@@ -447,9 +493,8 @@ WizardExport void GetPathComponent(const char *path,PathType type,
           (p-component+1));
         if (IsDirectory(filesystem) < 0)
           *filesystem='\0';
-        else         
-          for (q=component; *q != '\0'; q++)
-            *q=(*++p);
+        else
+          (void) memmove(component,p+1,strlen(p+1)+1);
         break;
       }
   *subnode='\0';
@@ -485,6 +530,8 @@ WizardExport void GetPathComponent(const char *path,PathType type,
     }
     case RootPath:
     {
+      if (*component == '\0')
+        break;
       for (p=component+(strlen(component)-1); p > component; p--)
       {
         if (IsBasenameSeparator(*p) != WizardFalse)
@@ -504,14 +551,15 @@ WizardExport void GetPathComponent(const char *path,PathType type,
     case TailPath:
     {
       if (IsBasenameSeparator(*p) != WizardFalse)
-        (void) CopyWizardMemory((unsigned char *) component,
-          (const unsigned char *) (p+1),strlen(p+1)+1);
+        (void) memmove(component,p+1,strlen(p+1)+1);
       break;
     }
     case BasePath:
     {
       if (IsBasenameSeparator(*p) != WizardFalse)
-        (void) CopyWizardString(component,p+1,WizardPathExtent);
+        (void) memmove(component,p+1,strlen(p+1)+1);
+      if (*component == '\0')
+        break;
       for (p=component+(strlen(component)-1); p > component; p--)
         if (*p == '.')
           {
@@ -523,7 +571,7 @@ WizardExport void GetPathComponent(const char *path,PathType type,
     case ExtensionPath:
     {
       if (IsBasenameSeparator(*p) != WizardFalse)
-        (void) CopyWizardString(component,p+1,WizardPathExtent);
+        (void) memmove(component,p+1,strlen(p+1)+1);
       p=component;
       if (*p != '\0')
         for (p=component+strlen(component)-1; p > component; p--)
@@ -570,24 +618,29 @@ WizardExport void GetPathComponent(const char *path,PathType type,
 %
 %    o path:  Specifies the string to segment into a list.
 %
-%    o number_components:  return the number of components in the list
+%    o number_components:  return the number of components in the list (zero
+%      if path is NULL).
+%
+%  The caller owns the returned list and each of its elements, and must
+%  release every element and then the list itself with
+%  RelinquishWizardMemory().  The list is NULL-terminated.
 %
 */
 WizardExport char **GetPathComponents(const char *path,
   size_t *number_components)
 {
   char
-    **components;
-
-   char
+    **components,
     *q;
 
-   const char
+  const char
     *p;
 
-   ssize_t
+  size_t
     i;
 
+  assert(number_components != (size_t *) NULL);
+  *number_components=0;
   if (path == (char *) NULL)
     return((char **) NULL);
   *number_components=1;
@@ -599,7 +652,7 @@ WizardExport char **GetPathComponents(const char *path,
   if (components == (char **) NULL)
     ThrowFatalException(ResourceFatalError,"memory allocation failed `%s'");
   p=path;
-  for (i=0; i < (ssize_t) *number_components; i++)
+  for (i=0; i < *number_components; i++)
   {
     for (q=(char *) p; *q != '\0'; q++)
       if (IsBasenameSeparator(*q))
@@ -645,16 +698,20 @@ WizardExport WizardBooleanType GetExecutionPath(char *path,const size_t extent)
   char
     *directory;
 
+  assert(path != (char *) NULL);
+  if (extent == 0)
+    return(WizardFalse);
   *path='\0';
   directory=getcwd(path,(unsigned long) extent);
-  (void) directory;
+  if (directory == (char *) NULL)
+    *path='\0';
 #if defined(WIZARDSTOOLKIT_HAVE_GETPID) && defined(WIZARDSTOOLKIT_HAVE_READLINK) && defined(PATH_MAX)
   {
     char
       link_path[WizardPathExtent],
       real_path[PATH_MAX+1];
 
-    int
+    ssize_t
       length;
 
     (void) FormatLocaleString(link_path,WizardPathExtent,"/proc/%.17g/exe",
@@ -675,15 +732,17 @@ WizardExport WizardBooleanType GetExecutionPath(char *path,const size_t extent)
 #endif
 #if defined(WIZARDSTOOLKIT_HAVE__NSGETEXECUTABLEPATH)
   {
-
     char
       executable_path[PATH_MAX << 1],
       real_path[PATH_MAX+1];
-   
-    size_t
+
+    uint32_t
       length;
 
-    length=sizeof(executable_path);
+    /*
+      _NSGetExecutablePath() takes a uint32_t *, not a size_t *.
+    */
+    length=(uint32_t) sizeof(executable_path);
     if ((_NSGetExecutablePath(executable_path,&length) == 0) &&
         (realpath(executable_path,real_path) != (char *) NULL))
       (void) CopyWizardString(path,real_path,extent);
@@ -697,9 +756,16 @@ WizardExport WizardBooleanType GetExecutionPath(char *path,const size_t extent)
     execution_path=(const char *) getexecname();
     if (execution_path != (const char *) NULL)
       {
-        if (*execution_path != *DirectorySeparator)
-          (void) ConcatenateWizardString(path,DirectorySeparator,extent);
-        (void) ConcatenateWizardString(path,execution_path,extent);
+        if (*execution_path == *DirectorySeparator)
+          (void) CopyWizardString(path,execution_path,extent);
+        else
+          {
+            /*
+              Relative name: resolve against the current directory.
+            */
+            (void) ConcatenateWizardString(path,DirectorySeparator,extent);
+            (void) ConcatenateWizardString(path,execution_path,extent);
+          }
       }
   }
 #endif
@@ -709,8 +775,8 @@ WizardExport WizardBooleanType GetExecutionPath(char *path,const size_t extent)
 #if defined(__GNU__)
   {
     char
-      *program_name,
-      *execution_path;
+      *execution_path,
+      *program_name;
 
     ssize_t
       count;
@@ -718,17 +784,17 @@ WizardExport WizardBooleanType GetExecutionPath(char *path,const size_t extent)
     count=0;
     execution_path=(char *) NULL;
     program_name=program_invocation_name;
-    if (*program_invocation_name != '/')
+    if ((*program_invocation_name != '/') && (directory != (char *) NULL))
       {
         size_t
-          extent;
+          size;
 
-        extent=strlen(directory)+strlen(program_name)+2;
-        program_name=AcquireQuantumMemory(extent,sizeof(*program_name));
+        size=strlen(directory)+strlen(program_name)+2;
+        program_name=(char *) AcquireQuantumMemory(size,sizeof(*program_name));
         if (program_name == (char *) NULL)
           program_name=program_invocation_name;
         else
-          count=FormatLocaleString(program_name,extent,"%s/%s",directory,
+          count=FormatLocaleString(program_name,size,"%s/%s",directory,
             program_invocation_name);
       }
     if (count != -1)
@@ -739,7 +805,11 @@ WizardExport WizardBooleanType GetExecutionPath(char *path,const size_t extent)
       }
     if (program_name != program_invocation_name)
       program_name=(char *) RelinquishWizardMemory(program_name);
-    execution_path=(char *) RelinquishWizardMemory(execution_path);
+    /*
+      realpath() allocates with malloc(), so release with free().
+    */
+    if (execution_path != (char *) NULL)
+      free(execution_path);
   }
 #endif
 #if defined(__OpenBSD__)
@@ -747,7 +817,7 @@ WizardExport WizardBooleanType GetExecutionPath(char *path,const size_t extent)
     extern char
       *__progname;
 
-    (void) CopyMagickString(path,__progname,extent);
+    (void) CopyWizardString(path,__progname,extent);
   }
 #endif
   return(IsPathAcessible(path));
@@ -791,7 +861,7 @@ WizardExport WizardBooleanType IsPathAcessible(const char *path)
     return(WizardFalse);
   if (S_ISREG(file_info.st_mode) == 0)
     return(WizardFalse);
-  if (access(path,F_OK) != 0)
+  if (access_utf8(path,F_OK) != 0)
     return(WizardFalse);
   return(WizardTrue);
 }
@@ -801,7 +871,7 @@ WizardExport WizardBooleanType IsPathAcessible(const char *path)
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   G e t W i z a d d P a g e S i z e                                         %
+%   G e t W i z a r d P a g e S i z e                                         %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -870,14 +940,23 @@ static int IsDirectory(const char *path)
     file_info;
 
   if ((path == (const char *) NULL) || (*path == '\0'))
-    return(WizardFalse);
+    return((int) WizardFalse);
   status=stat_utf8(path,&file_info);
   if (status != 0)
     return(-1);
   if (S_ISDIR(file_info.st_mode) == 0)
     return(0);
-  if (access(path,X_OK) != 0)
+#if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT) && !defined(__CYGWIN__)
+  /*
+    Windows has no execute permission bit and _access() rejects X_OK, so test
+    for existence only.
+  */
+  if (access_utf8(path,F_OK) != 0)
     return(0);
+#else
+  if (access_utf8(path,X_OK) != 0)
+    return(0);
+#endif
   return(1);
 }
 
@@ -942,76 +1021,163 @@ WizardExport WizardBooleanType IsWizardTrue(const char *value)
 %
 %  A description of each parameter follows.
 %
-%   o timestamp:  the Internet date/time here.
+%   o timestamp:  the Internet date/time here.  Accepted form is
+%     YYYY-MM-DD[Thh:mm[:ss[.fff]][Z|+hh[:mm]|-hh[:mm]]].  A timestamp with no
+%     zone designator is taken to be UTC.
 %
 %   o target:  return the time since the Epoch (00:00:00 UTC, January 1, 1970),
-%     measured in seconds.
+%     measured in seconds.  If the timestamp cannot be parsed, target is set
+%     to 0 and timestamp itself is returned.
+%
+%  The return value points to the first character not consumed.
 %
 */
 WizardExport const char *ParseWizardTime(const char *timestamp,time_t *target)
 {
-  char
-    *q;
+  static const char
+    separators[] = "--T::";
 
-  double
-    value;
-
-  ssize_t
-    timezone;
-
-   const char
+  const char
+    *end,
     *p;
 
-   ssize_t
+  long
+    field[6];
+
+  long long
+    day,
+    days,
+    doe,
+    doy,
+    era,
+    month,
+    seconds,
+    year,
+    yoe,
+    zone;
+
+  ssize_t
+    count,
     i;
 
-  static char
-    separators[] = "--T::-:";
-
-  struct tm
-    gm_time,
-    local_time,
-    target_time;
-
-  *target=time((time_t *) NULL);
-#if defined(WIZARDSTOOLKIT_HAVE_LOCALTIME_R)
-  (void) localtime_r(target,&local_time);
-#else
-  (void) memcpy(&local_time,localtime(target),sizeof(local_time));
-#endif
-#if defined(WIZARDSTOOLKIT_HAVE_GMTIME_R)
-  (void) gmtime_r(target,&gm_time);
-#else
-  (void) memcpy(&gm_time,gmtime(target),sizeof(gm_time));
-#endif
-  timezone=(ssize_t) ((local_time.tm_min-gm_time.tm_min)/60+local_time.tm_hour-
-    gm_time.tm_hour+24*((local_time.tm_year-gm_time.tm_year) != 0 ?
-    (local_time.tm_year-gm_time.tm_year) : (local_time.tm_yday-
-    gm_time.tm_yday)));
-  (void) memset(&target_time,0,sizeof(target_time));
+  assert(timestamp != (const char *) NULL);
+  assert(target != (time_t *) NULL);
+  *target=(time_t) 0;
+  (void) memset(field,0,sizeof(field));
+  /*
+    Parse year, month, day, hour, minute, second as plain digit runs; each is
+    optional after the date.  `end' tracks the last fully consumed field so a
+    dangling separator is not swallowed.
+  */
+  count=0;
   p=timestamp;
-  for (i=0; ; i++)
+  end=timestamp;
+  for (i=0; i < 6; i++)
   {
-    value=StringToDouble(p,&q);
-    if (*q != separators[i])
-      break;
-    switch (i)
+    const char
+      *digits;
+
+    long
+      value;
+
+    digits=p;
+    value=0;
+    while (isdigit((int) ((unsigned char) *p)) != 0)
     {
-      case 0: target_time.tm_year=(int) (value+0.5)-1900; break;
-      case 1: target_time.tm_mon=(int) (value+0.5)-1; break;
-      case 2: target_time.tm_mday=(int) (value+0.5); break;
-      case 3: target_time.tm_hour=(int) (value+0.5); break;
-      case 4: target_time.tm_min=(int) (value+0.5); break;
-      case 5: target_time.tm_sec=(int) (value+0.5); break;
-      case 6: timezone+=(int) (value+0.5); break;
-      default: break;
+      if (value < 100000)
+        value=10*value+(long) (*p-'0');
+      p++;
     }
-    p=q;
-    if (*q == '\0')
+    if (p == digits)
+      break;
+    field[i]=value;
+    count++;
+    end=p;
+    if ((i == 5) || (*p != separators[i]))
       break;
     p++;
   }
-  *target=mktime(&target_time)-3600*timezone;
+  p=end;
+  if (count < 3)
+    return(timestamp);
+  if ((count == 6) && (*p == '.') && (isdigit((int) ((unsigned char) p[1])) != 0))
+    {
+      /*
+        Fractional seconds: round to nearest second.
+      */
+      p++;
+      if (*p >= '5')
+        field[5]++;
+      while (isdigit((int) ((unsigned char) *p)) != 0)
+        p++;
+    }
+  /*
+    Optional time zone designator (only meaningful when a time is present).
+  */
+  zone=0;
+  if (count >= 4)
+    {
+      if (*p == 'Z')
+        p++;
+      else
+        if ((*p == '+') || (*p == '-'))
+          {
+            const char
+              *q;
+
+            q=p+1;
+            if ((isdigit((int) ((unsigned char) q[0])) != 0) &&
+                (isdigit((int) ((unsigned char) q[1])) != 0))
+              {
+                long long
+                  hours,
+                  minutes;
+
+                hours=10*(q[0]-'0')+(q[1]-'0');
+                minutes=0;
+                q+=2;
+                if ((*q == ':') && (isdigit((int) ((unsigned char) q[1])) != 0) &&
+                    (isdigit((int) ((unsigned char) q[2])) != 0))
+                  {
+                    minutes=10*(q[1]-'0')+(q[2]-'0');
+                    q+=3;
+                  }
+                else
+                  if ((isdigit((int) ((unsigned char) q[0])) != 0) &&
+                      (isdigit((int) ((unsigned char) q[1])) != 0))
+                    {
+                      minutes=10*(q[0]-'0')+(q[1]-'0');
+                      q+=2;
+                    }
+                zone=3600*hours+60*minutes;
+                if (*p == '-')
+                  zone=(-zone);
+                p=q;
+              }
+          }
+    }
+  year=(long long) field[0];
+  month=(long long) field[1];
+  day=(long long) field[2];
+  if ((month < 1) || (month > 12) || (day < 1) || (day > 31) ||
+      (field[3] > 23) || (field[4] > 59) || (field[5] > 60))
+    return(timestamp);
+  /*
+    Days since the Epoch from the proleptic Gregorian calendar; independent of
+    the local time zone, DST, and the C library's mktime().
+  */
+  if (month <= 2)
+    year--;
+  era=((year >= 0) ? year : year-399)/400;
+  yoe=year-era*400;
+  doy=(153*(month+((month > 2) ? -3 : 9))+2)/5+day-1;
+  doe=yoe*365+yoe/4-yoe/100+doy;
+  days=era*146097+doe-719468;
+  seconds=days*86400+(long long) field[3]*3600+(long long) field[4]*60+
+    (long long) field[5]-zone;
+  if ((long long) ((time_t) seconds) != seconds)
+    return(timestamp);
+  *target=(time_t) seconds;
   return(p);
 }
 
@@ -1020,7 +1186,7 @@ WizardExport const char *ParseWizardTime(const char *timestamp,time_t *target)
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   W i z a d d D e l a y                                                     %
+%   W i z a r d D e l a y                                                     %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -1049,17 +1215,33 @@ WizardExport void WizardDelay(const WizardSizeType milliseconds)
       timer;
 
     timer.tv_sec=(time_t) (milliseconds/1000);
-    timer.tv_nsec=(milliseconds % 1000)*1000*1000;
+    timer.tv_nsec=(long) ((milliseconds % 1000)*1000*1000);
     (void) nanosleep(&timer,(struct timespec *) NULL);
   }
 #elif defined(WIZARDSTOOLKIT_HAVE_USLEEP)
-  usleep(1000*milliseconds);
+  {
+    WizardSizeType
+      remaining;
+
+    /*
+      usleep() may fail with EINVAL for values >= 1,000,000 microseconds.
+    */
+    for (remaining=milliseconds; remaining != 0; )
+    {
+      WizardSizeType
+        interval;
+
+      interval=WizardMin(remaining,(WizardSizeType) 500);
+      (void) usleep((unsigned int) (1000*interval));
+      remaining-=interval;
+    }
+  }
 #elif defined(WIZARDSTOOLKIT_HAVE_SELECT)
   {
     struct timeval
       timer;
 
-    timer.tv_sec=(long) milliseconds/1000;
+    timer.tv_sec=(long) (milliseconds/1000);
     timer.tv_usec=(long) (milliseconds % 1000)*1000;
     (void) select(0,(XFD_SET *) NULL,(XFD_SET *) NULL,(XFD_SET *) NULL,&timer);
   }

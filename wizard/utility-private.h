@@ -47,7 +47,7 @@ extern WizardExport void
   Windows UTF8 compatibility methods.
 */
 
-#if defined(MAGICKCORE_WINDOWS_SUPPORT) && !defined(__CYGWIN__)
+#if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT) && !defined(__CYGWIN__)
 #define close_utf8 _close
 #else
 #define close_utf8 close
