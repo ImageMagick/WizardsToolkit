@@ -242,7 +242,7 @@ WizardExport void CatchException(ExceptionInfo *exception)
       WizardWarning(p->severity,p->reason,p->description);
     if ((p->severity >= ErrorException) && (p->severity < FatalErrorException))
       WizardError(p->severity,p->reason,p->description);
-    if (exception->severity >= FatalErrorException)
+    if (p->severity >= FatalErrorException)
       WizardFatalError(p->severity,p->reason,p->description);
     p=(const ExceptionInfo *) GetNextValueInLinkedList((LinkedListInfo *)
       exception->exceptions);
@@ -266,8 +266,8 @@ WizardExport void CatchException(ExceptionInfo *exception)
 %
 %  The format of the DefaultErrorHandler method is:
 %
-%      void WizardError(const ExceptionType severity,const char *reason,
-%        const char *description)
+%      void DefaultErrorHandler(const ExceptionType severity,
+%        const char *reason,const char *description)
 %
 %  A description of each parameter follows:
 %
@@ -307,8 +307,8 @@ static void DefaultErrorHandler(const ExceptionType wizard_unused(severity),
 %
 %  The format of the DefaultFatalErrorHandler method is:
 %
-%      void WizardFatalError(const ExceptionType severity,const char *reason,
-%        const char *description)
+%      void DefaultFatalErrorHandler(const ExceptionType severity,
+%        const char *reason,const char *description)
 %
 %  A description of each parameter follows:
 %
@@ -323,6 +323,9 @@ static void DefaultErrorHandler(const ExceptionType wizard_unused(severity),
 static void DefaultFatalErrorHandler(const ExceptionType severity,
   const char *reason,const char *description)
 {
+  int
+    status;
+
   if (reason == (char *) NULL)
     return;
   (void) fprintf(stderr,"%s: %s",GetClientName(),reason);
@@ -331,7 +334,10 @@ static void DefaultFatalErrorHandler(const ExceptionType severity,
   (void) fprintf(stderr,".\n");
   (void) fflush(stderr);
   WizardsToolkitTerminus();
-  exit(severity);
+  status=(int) (severity & 0xff);
+  if (status == 0)
+    status=1;  /* a fatal error must never exit with a success status */
+  exit(status);
 }
 
 /*
@@ -402,6 +408,8 @@ WizardExport ExceptionInfo *DestroyExceptionInfo(ExceptionInfo *exception)
   assert(exception->signature == WizardSignature);
   LockSemaphoreInfo(exception->semaphore);
   exception->severity=UndefinedException;
+  exception->reason=(char *) NULL;
+  exception->description=(char *) NULL;
   if (exception->exceptions != (void *) NULL)
     exception->exceptions=(void *) DestroyLinkedList((LinkedListInfo *)
       exception->exceptions,DestroyExceptionElement);
@@ -470,16 +478,26 @@ WizardExport void GetExceptionInfo(ExceptionInfo *exception)
 */
 WizardExport char *GetExceptionMessage(const int error)
 {
- char
-   exception[WizardPathExtent];
+  char
+    exception[WizardPathExtent];
+
+#if defined(WIZARDSTOOLKIT_HAVE_STRERROR_R) && \
+    defined(WIZARDSTOOLKIT_STRERROR_R_CHAR_P)
+  const char
+    *message;
+#endif
 
   *exception='\0';
 #if defined(WIZARDSTOOLKIT_HAVE_STRERROR_R)
 #if !defined(WIZARDSTOOLKIT_STRERROR_R_CHAR_P)
-  (void) strerror_r(error,exception,sizeof(exception));
+  if ((strerror_r(error,exception,sizeof(exception)) != 0) &&
+      (*exception == '\0'))
+    (void) FormatLocaleString(exception,sizeof(exception),"Unknown error %d",
+      error);
 #else
-  (void) CopyWizardString(exception,strerror_r(error,exception,
-    sizeof(exception)),sizeof(exception));
+  message=strerror_r(error,exception,sizeof(exception));
+  if ((message != (const char *) NULL) && (message != exception))
+    (void) CopyWizardString(exception,message,sizeof(exception));
 #endif
 #else
   (void) CopyWizardString(exception,strerror(error),sizeof(exception));
@@ -514,6 +532,7 @@ WizardExport char *GetExceptionMessage(const int error)
 %
 */
 
+#if defined(WIZARDSTOOLKIT_LOCALE)
 static const char *ExceptionSeverityToTag(const ExceptionType severity)
 {
   switch (severity)
@@ -550,6 +569,8 @@ static const char *ExceptionSeverityToTag(const ExceptionType severity)
     case ParseError: return("Parse/Error/");
     case UserError: return("User/Error/");
     case SplayTreeError: return("SplayTree/Error/");
+    case HashmapError: return("Hashmap/Error/");
+    case LogError: return("Log/Error/");
     case StringError: return("String/Error/");
     case FileError: return("File/Error/");
     case BlobError: return("Blob/Error/");
@@ -577,6 +598,7 @@ static const char *ExceptionSeverityToTag(const ExceptionType severity)
   }
   return("");
 }
+#endif
 
 WizardExport const char *GetLocaleExceptionMessage(const ExceptionType severity,
   const char *tag)
@@ -598,6 +620,7 @@ WizardExport const char *GetLocaleExceptionMessage(const ExceptionType severity,
     return(tag);
   return(locale_message);
 #else
+  (void) severity;
   return(tag);
 #endif
 }
@@ -666,6 +689,8 @@ WizardExport void InheritException(ExceptionInfo *exception,
   assert(exception->signature == WizardSignature);
   assert(relative != (ExceptionInfo *) NULL);
   assert(relative->signature == WizardSignature);
+  if (exception == relative)
+    return;
   if (relative->exceptions == (void *) NULL)
     return;
   LockSemaphoreInfo(relative->semaphore);
@@ -722,7 +747,7 @@ WizardExport void WizardError(const ExceptionType error,const char *reason,
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   W i z a r d F a t al E r r o r                                            %
+%   W i z a r d F a t a l E r r o r                                           %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -731,7 +756,7 @@ WizardExport void WizardError(const ExceptionType error,const char *reason,
 %  WizardFatalError() calls the fatal exception handler methods with an error
 %  reason.
 %
-%  The format of the WizardError method is:
+%  The format of the WizardFatalError method is:
 %
 %      void WizardFatalError(const ExceptionType error,const char *reason,
 %        const char *description)
@@ -749,7 +774,7 @@ WizardExport void WizardError(const ExceptionType error,const char *reason,
 WizardExport void WizardFatalError(const ExceptionType error,const char *reason,
   const char *description)
 {
-  if (fatal_error_handler != (ErrorHandler) NULL)
+  if (fatal_error_handler != (FatalErrorHandler) NULL)
     (*fatal_error_handler)(error,reason,description);
 }
 
@@ -834,13 +859,13 @@ WizardExport ErrorHandler SetErrorHandler(ErrorHandler handler)
 %  SetFatalErrorHandler() sets the fatal exception handler to the specified
 %  method and returns the previous fatal exception handler.
 %
-%  The format of the SetErrorHandler method is:
+%  The format of the SetFatalErrorHandler method is:
 %
-%      ErrorHandler SetErrorHandler(ErrorHandler handler)
+%      FatalErrorHandler SetFatalErrorHandler(FatalErrorHandler handler)
 %
 %  A description of each parameter follows:
 %
-%    o handler: The method to handle errors.
+%    o handler: The method to handle fatal errors.
 %
 */
 WizardExport FatalErrorHandler SetFatalErrorHandler(FatalErrorHandler handler)
@@ -869,7 +894,7 @@ WizardExport FatalErrorHandler SetFatalErrorHandler(FatalErrorHandler handler)
 %
 %  The format of the SetWarningHandler method is:
 %
-%      ErrorHandler SetWarningHandler(ErrorHandler handler)
+%      WarningHandler SetWarningHandler(WarningHandler handler)
 %
 %  A description of each parameter follows:
 %
@@ -917,6 +942,13 @@ WizardExport WarningHandler SetWarningHandler(WarningHandler handler)
 %    o description: The exception description.
 %
 */
+static WizardBooleanType ExceptionStringsEqual(const char *p,const char *q)
+{
+  if ((p == (const char *) NULL) || (q == (const char *) NULL))
+    return(p == q ? WizardTrue : WizardFalse);
+  return(LocaleCompare(p,q) == 0 ? WizardTrue : WizardFalse);
+}
+
 WizardExport WizardBooleanType ThrowException(ExceptionInfo *exception,
   const ExceptionType severity,const char *reason,const char *description)
 {
@@ -931,8 +963,8 @@ WizardExport WizardBooleanType ThrowException(ExceptionInfo *exception,
   p=(ExceptionInfo *) GetLastValueInLinkedList((LinkedListInfo *)
     exception->exceptions);
   if ((p != (ExceptionInfo *) NULL) && (p->severity == severity) &&
-      (LocaleCompare(exception->reason,reason) == 0) &&
-      (LocaleCompare(exception->description,description) == 0))
+      (ExceptionStringsEqual(p->reason,reason) != WizardFalse) &&
+      (ExceptionStringsEqual(p->description,description) != WizardFalse))
     {
       UnlockSemaphoreInfo(exception->semaphore);
       return(WizardTrue);
@@ -950,7 +982,13 @@ WizardExport WizardBooleanType ThrowException(ExceptionInfo *exception,
   if (description != (const char *) NULL)
     p->description=ConstantString(description);
   p->signature=WizardSignature;
-  (void) AppendValueToLinkedList((LinkedListInfo *) exception->exceptions,p);
+  if (AppendValueToLinkedList((LinkedListInfo *) exception->exceptions,p) ==
+      WizardFalse)
+    {
+      (void) DestroyExceptionElement(p);
+      UnlockSemaphoreInfo(exception->semaphore);
+      return(WizardFalse);
+    }
   exception->severity=p->severity;
   exception->reason=p->reason;
   exception->description=p->description;
@@ -982,7 +1020,7 @@ WizardExport WizardBooleanType ThrowException(ExceptionInfo *exception,
 %
 %    o exception: The exception info.
 %
-%    o filename: The source module filename.
+%    o module: The source module filename.
 %
 %    o function: The function name.
 %
@@ -1017,12 +1055,14 @@ WizardExport WizardBooleanType ThrowWizardExceptionList(
   n=vsprintf(reason,format,operands);
 #endif
   if (n < 0)
-    reason[WizardPathExtent-1]='\0';
-  status=LogWizardEvent(exception->severity >= ErrorException ?
-    ExceptionEvent : WarningEvent,module,function,line,"%s",reason);
+    *reason='\0';
+  reason[WizardPathExtent-1]='\0';
+  status=LogWizardEvent(severity >= ErrorException ? ExceptionEvent :
+    WarningEvent,module,function,line,"%s",reason);
   (void) FormatLocaleString(message,WizardPathExtent,"%s @ %s/%s/%.17g",reason,
     module,function,(double) line);
-  (void) ThrowException(exception,severity,message,(char *) NULL);
+  if (ThrowException(exception,severity,message,(char *) NULL) == WizardFalse)
+    status=WizardFalse;
   return(status);
 }
 
