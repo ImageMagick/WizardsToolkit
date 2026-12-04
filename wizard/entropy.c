@@ -89,7 +89,8 @@ struct _EntropyInfo
 %
 %    o entropy: The entropy type.
 %
-%    o level: entropy level: 1 is best speed, 9 is more entropy.
+%    o level: entropy level: 1 is best speed, 9 is more entropy.  The value is
+%      passed unchanged to the underlying BZIP, LZMA, or ZIP method.
 %
 */
 WizardExport EntropyInfo *AcquireEntropyInfo(const EntropyType entropy,
@@ -107,29 +108,39 @@ WizardExport EntropyInfo *AcquireEntropyInfo(const EntropyType entropy,
   {
     case BZIPEntropy:
     {
-      entropy_info->handle=(EntropyInfo *) AcquireBZIPInfo(level);
+      entropy_info->handle=(void *) AcquireBZIPInfo(level);
       break;
     }
     case LZMAEntropy:
     {
-      entropy_info->handle=(EntropyInfo *) AcquireLZMAInfo(level);
+      entropy_info->handle=(void *) AcquireLZMAInfo(level);
       break;
     }
     case ZIPEntropy:
     {
-      entropy_info->handle=(EntropyInfo *) AcquireZIPInfo(level);
+      entropy_info->handle=(void *) AcquireZIPInfo(level);
       break;
     }
     default:
+    {
+      entropy_info=(EntropyInfo *) RelinquishWizardMemory(entropy_info);
       ThrowWizardFatalError(EntropyDomain,EnumerateError);
+      return((EntropyInfo *) NULL);
+    }
   }
+  if (entropy_info->handle == (void *) NULL)
+    {
+      entropy_info=(EntropyInfo *) RelinquishWizardMemory(entropy_info);
+      ThrowWizardFatalError(EntropyDomain,MemoryError);
+      return((EntropyInfo *) NULL);
+    }
   entropy_info->timestamp=time((time_t *) NULL);
   entropy_info->signature=WizardSignature;
   return(entropy_info);
 }
 
 /*
-e%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -156,29 +167,32 @@ WizardExport EntropyInfo *DestroyEntropyInfo(EntropyInfo *entropy_info)
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(EntropyDomain,entropy_info != (EntropyInfo *) NULL);
   WizardAssert(EntropyDomain,entropy_info->signature == WizardSignature);
-  if (entropy_info->handle != (EntropyInfo *) NULL)
-    switch (entropy_info->entropy)
+  if (entropy_info->handle != (void *) NULL)
     {
-      case BZIPEntropy:
+      switch (entropy_info->entropy)
       {
-        entropy_info->handle=(void *) DestroyBZIPInfo((BZIPInfo *)
-          entropy_info->handle);
-        break;
+        case BZIPEntropy:
+        {
+          entropy_info->handle=(void *) DestroyBZIPInfo((BZIPInfo *)
+            entropy_info->handle);
+          break;
+        }
+        case LZMAEntropy:
+        {
+          entropy_info->handle=(void *) DestroyLZMAInfo((LZMAInfo *)
+            entropy_info->handle);
+          break;
+        }
+        case ZIPEntropy:
+        {
+          entropy_info->handle=(void *) DestroyZIPInfo((ZIPInfo *)
+            entropy_info->handle);
+          break;
+        }
+        default:
+          break;
       }
-      case LZMAEntropy:
-      {
-        entropy_info->handle=(void *) DestroyLZMAInfo((LZMAInfo *)
-          entropy_info->handle);
-        break;
-      }
-      case ZIPEntropy:
-      {
-        entropy_info->handle=(void *) DestroyZIPInfo((ZIPInfo *)
-          entropy_info->handle);
-        break;
-      }
-      default:
-        break;
+      entropy_info->handle=(void *) NULL;
     }
   entropy_info->signature=(~WizardSignature);
   entropy_info=(EntropyInfo *) RelinquishWizardMemory(entropy_info);
@@ -213,11 +227,13 @@ WizardExport const StringInfo *GetEntropyChaos(const EntropyInfo *entropy_info)
     *chaos;
 
   /*
-    Increase the message entropy.
+    Return the chaos (compressed state) of the underlying entropy method.
   */
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(EntropyDomain,entropy_info != (EntropyInfo *) NULL);
   WizardAssert(EntropyDomain,entropy_info->signature == WizardSignature);
+  WizardAssert(EntropyDomain,entropy_info->handle != (void *) NULL);
+  chaos=(const StringInfo *) NULL;
   switch (entropy_info->entropy)
   {
     case BZIPEntropy:
@@ -292,6 +308,7 @@ WizardExport WizardBooleanType IncreaseEntropy(EntropyInfo *entropy_info,
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(EntropyDomain,entropy_info != (EntropyInfo *) NULL);
   WizardAssert(EntropyDomain,entropy_info->signature == WizardSignature);
+  WizardAssert(EntropyDomain,entropy_info->handle != (void *) NULL);
   WizardAssert(EntropyDomain,message != (const StringInfo *) NULL);
   status=WizardFalse;
   switch (entropy_info->entropy)
@@ -344,14 +361,14 @@ WizardExport WizardBooleanType IncreaseEntropy(EntropyInfo *entropy_info,
 %
 %  The format of the RestoreEntropy method is:
 %
-%      unsigned ing RestoreEntropy(EntropyInfo *entropy_info,
+%      WizardBooleanType RestoreEntropy(EntropyInfo *entropy_info,
 %        const size_t length,const StringInfo *message,ExceptionInfo *exception)
 %
 %  A description of each parameter follows:
 %
 %    o entropy_info: The address of a structure of type EntropyInfo.
 %
-%    o length: The  the total size of the destination buffer, which must be
+%    o length: The total size of the destination buffer, which must be
 %      large enough to hold the entire uncompressed data.
 %
 %    o message: The message.
@@ -371,6 +388,7 @@ WizardExport WizardBooleanType RestoreEntropy(EntropyInfo *entropy_info,
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(EntropyDomain,entropy_info != (EntropyInfo *) NULL);
   WizardAssert(EntropyDomain,entropy_info->signature == WizardSignature);
+  WizardAssert(EntropyDomain,entropy_info->handle != (void *) NULL);
   WizardAssert(EntropyDomain,message != (const StringInfo *) NULL);
   status=WizardFalse;
   switch (entropy_info->entropy)
