@@ -332,8 +332,10 @@
 /* Define to 1 if you have the <ndir.h> header file, and it defines 'DIR'. */
 /* #undef HAVE_NDIR_H */
 
-/* Define to 1 if you have the 'newloacle' function. */
-/* #undef HAVE_NEWLOACLE */
+/* Define to 1 if you have the 'newlocale' function. */
+#ifndef WIZARDSTOOLKIT_HAVE_NEWLOCALE
+#define WIZARDSTOOLKIT_HAVE_NEWLOCALE 1
+#endif
 
 /* Define to 1 if you have the 'pclose' function. */
 #ifndef WIZARDSTOOLKIT_HAVE_PCLOSE

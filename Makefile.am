@@ -14,7 +14,9 @@
 #
 #  Top-Level Makefile for building the Wizard's Toolkit.
 
-topincludedir = @includedir@/wizard
+# Must agree with configure.ac: INCLUDE_PATH and WIZARD_CPPFLAGS (pkg-config
+# --cflags) both use $(includedir)/WizardsToolkit-$(WIZARD_MAJOR_VERSION).
+topincludedir = @includedir@/WizardsToolkit-@WIZARD_MAJOR_VERSION@
 
 AM_CPPFLAGS = -I$(top_builddir) -I$(top_srcdir)
 
@@ -117,8 +119,8 @@ include wizard/Makefile.am
 include tests/Makefile.am
 include utilities/Makefile.am
 
-# Pkgconfig directory
-pkgconfigdir = $(libdir)/pkgconfig
+# Pkgconfig directory: set by configure (--with-pkgconfigdir, default
+# $(libdir)/pkgconfig); overriding it here silently ignored that option.
 
 # Files to install in Pkgconfig directory
 pkgconfig_DATA = \
@@ -184,8 +186,9 @@ dist-hook:
 	  cd $(srcdir) && \
 	  ( \
 	    for dir in $(DISTDIRS) ; do \
-	      find $$dir -depth -print | egrep -v '(~$$)|(/CVS)|(/\.#)|(/\.deps)|(/\.svn)' \
-	        | cpio -pdum $$builddir/$(distdir) 2> /dev/null ; \
+	      test -d "$$dir" || continue ; \
+	      find $$dir -depth -print | grep -E -v '(~$$)|(/CVS)|(/\.#)|(/\.deps)|(/\.svn)|(/\.git)' \
+	        | cpio -pdum "$$builddir/$(distdir)" || exit 1 ; \
 	    done \
 	  ) \
 	)
@@ -199,22 +202,24 @@ pkgdocdir = $(DOCUMENTATION_PATH)
 DOCDIRS = images www www/api www/api/WizardsToolkit
 HTML_INSTALL_DATA_TARGETS = install-data-html
 install-data-html:
-	$(mkinstalldirs) $(DESTDIR)$(pkgdocdir)
-	$(INSTALL_DATA) $(srcdir)/index.html $(DESTDIR)$(pkgdocdir)
+	$(MKDIR_P) "$(DESTDIR)$(pkgdocdir)"
+	$(INSTALL_DATA) $(srcdir)/index.html "$(DESTDIR)$(pkgdocdir)"
 	@for dir in $(DOCDIRS) ; do \
-	  $(mkinstalldirs) $(DESTDIR)$(pkgdocdir)/$$dir && \
+	  test -d "$(srcdir)/$$dir" || continue ; \
+	  $(MKDIR_P) "$(DESTDIR)$(pkgdocdir)/$$dir" || exit 1 ; \
 	  for file in $(srcdir)/$$dir/*.* ; do \
+	    test -f "$$file" || continue ; \
 	    echo "$(INSTALL_DATA) $$file $(DESTDIR)$(pkgdocdir)/$$dir" ; \
-	    $(INSTALL_DATA) "$$file" $(DESTDIR)$(pkgdocdir)/$$dir ; \
+	    $(INSTALL_DATA) "$$file" "$(DESTDIR)$(pkgdocdir)/$$dir" || exit 1 ; \
 	  done ; \
 	done
 
 # Uninstall HTML files
 HTML_UNINSTALL_DATA_TARGETS = uninstall-data-html
 uninstall-data-html:
-	rm -f $(DESTDIR)$(pkgdocdir)/index.html
+	rm -f "$(DESTDIR)$(pkgdocdir)/index.html"
 	for dir in $(DOCDIRS) ; do \
-	  rm -f -r $(DESTDIR)$(pkgdocdir)/$$dir ; \
+	  rm -f -r "$(DESTDIR)$(pkgdocdir)/$$dir" ; \
 	done
 
 # Ensure that version.h at $(srcdir)/wizard/version.h is kept up to date.
@@ -266,9 +271,7 @@ DIST_ARCHIVE_RPM= \
 .PHONY: rpm
 rpm: dist
 	rm -rf $(RPMDIR)
-	$(mkinstalldirs) $(RPMDIR)
-	$(mkinstalldirs) $(RPMDIR)/BUILD
-	$(mkinstalldirs) $(RPMDIR)/RPMS
+	$(MKDIR_P) $(RPMDIR)/BUILD $(RPMDIR)/RPMS
 	$(RPM) --define="_sourcedir `pwd`" --define="_rpmdir `pwd`/$(RPMDIR)/RPMS" --define="_builddir `pwd`/$(RPMDIR)/BUILD" --nodeps -bb WizardsToolkit.spec
 	@echo ==============================================================
 	@echo $(DIST_ARCHIVE_RPM) is ready for distribution.

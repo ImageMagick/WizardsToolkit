@@ -729,10 +729,10 @@ AWK = gawk
 BIN_DIR = /usr/local/bin
 BZLIB_LIBS = -lbz2
 CC = gcc
-CCDEPMODE = depmode=gcc3
+CCDEPMODE = depmode=none
 CCMALLOCDelegate = 
 CFLAGS = -DWITH_GZFILEOP -fopenmp -Wall -g -O2 -mtune=amdfam10 -pthread
-CONFIGURE_ARGS = ./configure  'PKG_CONFIG_PATH=/usr/local/lib/pkgconfig'
+CONFIGURE_ARGS = ./configure  '--disable-dependency-tracking' 'PKG_CONFIG_PATH=/usr/local/lib/pkgconfig'
 CONFIGURE_DEPENDENCIES =  $(top_srcdir)/ChangeLog.md $(top_srcdir)/m4/version.m4
 CONFIGURE_PATH = /usr/local/etc/WizardsToolkit-1
 CPP = gcc -E
@@ -742,7 +742,7 @@ CTAGS = ctags
 CVS_BRANCH_TAG = 
 CXX = g++
 CXXCPP = g++ -E
-CXXDEPMODE = depmode=gcc3
+CXXDEPMODE = depmode=none
 CXXFLAGS = -pthread
 CYGPATH_W = echo
 DATA_DIR = /usr/local/share
@@ -831,7 +831,7 @@ PACKAGE_LIB_VERSION = 0x109
 PACKAGE_LIB_VERSION_NUMBER = 1,0,9,5
 PACKAGE_NAME = WizardsToolkit
 PACKAGE_PATCHLEVEL_VERSION = 5
-PACKAGE_RELEASE_DATE = 2026-12-03
+PACKAGE_RELEASE_DATE = 2026-12-04
 PACKAGE_STRING = WizardsToolkit 1.0.9-5
 PACKAGE_TARNAME = WizardsToolkit
 PACKAGE_URL = https://urban-warrior.org/WizardsToolkit
@@ -883,7 +883,7 @@ WIZARD_CONFIGURE_SRC_PATH = /home/cristy/WizardsToolkit-1.0.9/config
 WIZARD_CPPFLAGS = -I/usr/local/include/WizardsToolkit-1
 WIZARD_DEP_LIBS = -lbz2 -llzma -lz -lm -lgomp -lpthread
 WIZARD_EXTRA_DEP_LIBS = -lgomp
-WIZARD_GIT_REVISION = cb4410c:20261203
+WIZARD_GIT_REVISION = 5681d42:20261204
 WIZARD_LDFLAGS = -L/usr/local/lib 
 WIZARD_LIBRARY_AGE = 0
 WIZARD_LIBRARY_CURRENT = 1
@@ -956,9 +956,7 @@ mandir = ${datarootdir}/man
 mkdir_p = $(MKDIR_P)
 oldincludedir = /usr/include
 pdfdir = ${docdir}
-
-# Pkgconfig directory
-pkgconfigdir = $(libdir)/pkgconfig
+pkgconfigdir = ${libdir}/pkgconfig
 prefix = /usr/local
 program_transform_name = s,x,x,
 psdir = ${docdir}
@@ -976,7 +974,10 @@ top_build_prefix =
 top_builddir = .
 top_srcdir = .
 windows_font_dir = 
-topincludedir = ${prefix}/include/wizard
+
+# Must agree with configure.ac: INCLUDE_PATH and WIZARD_CPPFLAGS (pkg-config
+# --cflags) both use $(includedir)/WizardsToolkit-$(WIZARD_MAJOR_VERSION).
+topincludedir = ${prefix}/include/WizardsToolkit-1
 AM_CPPFLAGS = -I$(top_builddir) -I$(top_srcdir)
 ACLOCAL_AMFLAGS = -I m4
 
@@ -1441,6 +1442,9 @@ UTILITIES_CLEANFILES = \
 	utilities/tests/*.xdm
 
 
+# Pkgconfig directory: set by configure (--with-pkgconfigdir, default
+# $(libdir)/pkgconfig); overriding it here silently ignored that option.
+
 # Files to install in Pkgconfig directory
 pkgconfig_DATA = \
 	$(WIZARD_PKGCONFIG)
@@ -1850,65 +1854,65 @@ mostlyclean-compile:
 distclean-compile:
 	-rm -f *.tab.c
 
-include tests/$(DEPDIR)/validate-validate.Po # am--include-marker
-include utilities/$(DEPDIR)/cipher-info.Po # am--include-marker
-include utilities/$(DEPDIR)/content.Po # am--include-marker
-include utilities/$(DEPDIR)/decipher.Po # am--include-marker
-include utilities/$(DEPDIR)/digest.Po # am--include-marker
-include utilities/$(DEPDIR)/encipher.Po # am--include-marker
-include utilities/$(DEPDIR)/keyring.Po # am--include-marker
-include utilities/$(DEPDIR)/utility.Po # am--include-marker
-include wizard/$(DEPDIR)/aes.Plo # am--include-marker
-include wizard/$(DEPDIR)/authenticate.Plo # am--include-marker
-include wizard/$(DEPDIR)/blob.Plo # am--include-marker
-include wizard/$(DEPDIR)/bzip.Plo # am--include-marker
-include wizard/$(DEPDIR)/chacha.Plo # am--include-marker
-include wizard/$(DEPDIR)/cipher.Plo # am--include-marker
-include wizard/$(DEPDIR)/client.Plo # am--include-marker
-include wizard/$(DEPDIR)/configure.Plo # am--include-marker
-include wizard/$(DEPDIR)/crc64.Plo # am--include-marker
-include wizard/$(DEPDIR)/entropy.Plo # am--include-marker
-include wizard/$(DEPDIR)/exception.Plo # am--include-marker
-include wizard/$(DEPDIR)/file.Plo # am--include-marker
-include wizard/$(DEPDIR)/hash.Plo # am--include-marker
-include wizard/$(DEPDIR)/hashmap.Plo # am--include-marker
-include wizard/$(DEPDIR)/hmac.Plo # am--include-marker
-include wizard/$(DEPDIR)/key.Plo # am--include-marker
-include wizard/$(DEPDIR)/keyring.Plo # am--include-marker
-include wizard/$(DEPDIR)/locale.Plo # am--include-marker
-include wizard/$(DEPDIR)/log.Plo # am--include-marker
-include wizard/$(DEPDIR)/lzma.Plo # am--include-marker
-include wizard/$(DEPDIR)/magick.Plo # am--include-marker
-include wizard/$(DEPDIR)/md5.Plo # am--include-marker
-include wizard/$(DEPDIR)/memory.Plo # am--include-marker
-include wizard/$(DEPDIR)/mime.Plo # am--include-marker
-include wizard/$(DEPDIR)/nt-base.Plo # am--include-marker
-include wizard/$(DEPDIR)/option.Plo # am--include-marker
-include wizard/$(DEPDIR)/passphrase.Plo # am--include-marker
-include wizard/$(DEPDIR)/random.Plo # am--include-marker
-include wizard/$(DEPDIR)/resource.Plo # am--include-marker
-include wizard/$(DEPDIR)/sanitize.Plo # am--include-marker
-include wizard/$(DEPDIR)/secret.Plo # am--include-marker
-include wizard/$(DEPDIR)/semaphore.Plo # am--include-marker
-include wizard/$(DEPDIR)/serpent.Plo # am--include-marker
-include wizard/$(DEPDIR)/sha1.Plo # am--include-marker
-include wizard/$(DEPDIR)/sha2224.Plo # am--include-marker
-include wizard/$(DEPDIR)/sha2256.Plo # am--include-marker
-include wizard/$(DEPDIR)/sha2384.Plo # am--include-marker
-include wizard/$(DEPDIR)/sha2512.Plo # am--include-marker
-include wizard/$(DEPDIR)/sha3.Plo # am--include-marker
-include wizard/$(DEPDIR)/signature.Plo # am--include-marker
-include wizard/$(DEPDIR)/splay-tree.Plo # am--include-marker
-include wizard/$(DEPDIR)/string.Plo # am--include-marker
-include wizard/$(DEPDIR)/thread.Plo # am--include-marker
-include wizard/$(DEPDIR)/timer.Plo # am--include-marker
-include wizard/$(DEPDIR)/token.Plo # am--include-marker
-include wizard/$(DEPDIR)/twofish.Plo # am--include-marker
-include wizard/$(DEPDIR)/utility.Plo # am--include-marker
-include wizard/$(DEPDIR)/version.Plo # am--include-marker
-include wizard/$(DEPDIR)/wizard.Plo # am--include-marker
-include wizard/$(DEPDIR)/xml-tree.Plo # am--include-marker
-include wizard/$(DEPDIR)/zip.Plo # am--include-marker
+#include tests/$(DEPDIR)/validate-validate.Po # am--include-marker
+#include utilities/$(DEPDIR)/cipher-info.Po # am--include-marker
+#include utilities/$(DEPDIR)/content.Po # am--include-marker
+#include utilities/$(DEPDIR)/decipher.Po # am--include-marker
+#include utilities/$(DEPDIR)/digest.Po # am--include-marker
+#include utilities/$(DEPDIR)/encipher.Po # am--include-marker
+#include utilities/$(DEPDIR)/keyring.Po # am--include-marker
+#include utilities/$(DEPDIR)/utility.Po # am--include-marker
+#include wizard/$(DEPDIR)/aes.Plo # am--include-marker
+#include wizard/$(DEPDIR)/authenticate.Plo # am--include-marker
+#include wizard/$(DEPDIR)/blob.Plo # am--include-marker
+#include wizard/$(DEPDIR)/bzip.Plo # am--include-marker
+#include wizard/$(DEPDIR)/chacha.Plo # am--include-marker
+#include wizard/$(DEPDIR)/cipher.Plo # am--include-marker
+#include wizard/$(DEPDIR)/client.Plo # am--include-marker
+#include wizard/$(DEPDIR)/configure.Plo # am--include-marker
+#include wizard/$(DEPDIR)/crc64.Plo # am--include-marker
+#include wizard/$(DEPDIR)/entropy.Plo # am--include-marker
+#include wizard/$(DEPDIR)/exception.Plo # am--include-marker
+#include wizard/$(DEPDIR)/file.Plo # am--include-marker
+#include wizard/$(DEPDIR)/hash.Plo # am--include-marker
+#include wizard/$(DEPDIR)/hashmap.Plo # am--include-marker
+#include wizard/$(DEPDIR)/hmac.Plo # am--include-marker
+#include wizard/$(DEPDIR)/key.Plo # am--include-marker
+#include wizard/$(DEPDIR)/keyring.Plo # am--include-marker
+#include wizard/$(DEPDIR)/locale.Plo # am--include-marker
+#include wizard/$(DEPDIR)/log.Plo # am--include-marker
+#include wizard/$(DEPDIR)/lzma.Plo # am--include-marker
+#include wizard/$(DEPDIR)/magick.Plo # am--include-marker
+#include wizard/$(DEPDIR)/md5.Plo # am--include-marker
+#include wizard/$(DEPDIR)/memory.Plo # am--include-marker
+#include wizard/$(DEPDIR)/mime.Plo # am--include-marker
+#include wizard/$(DEPDIR)/nt-base.Plo # am--include-marker
+#include wizard/$(DEPDIR)/option.Plo # am--include-marker
+#include wizard/$(DEPDIR)/passphrase.Plo # am--include-marker
+#include wizard/$(DEPDIR)/random.Plo # am--include-marker
+#include wizard/$(DEPDIR)/resource.Plo # am--include-marker
+#include wizard/$(DEPDIR)/sanitize.Plo # am--include-marker
+#include wizard/$(DEPDIR)/secret.Plo # am--include-marker
+#include wizard/$(DEPDIR)/semaphore.Plo # am--include-marker
+#include wizard/$(DEPDIR)/serpent.Plo # am--include-marker
+#include wizard/$(DEPDIR)/sha1.Plo # am--include-marker
+#include wizard/$(DEPDIR)/sha2224.Plo # am--include-marker
+#include wizard/$(DEPDIR)/sha2256.Plo # am--include-marker
+#include wizard/$(DEPDIR)/sha2384.Plo # am--include-marker
+#include wizard/$(DEPDIR)/sha2512.Plo # am--include-marker
+#include wizard/$(DEPDIR)/sha3.Plo # am--include-marker
+#include wizard/$(DEPDIR)/signature.Plo # am--include-marker
+#include wizard/$(DEPDIR)/splay-tree.Plo # am--include-marker
+#include wizard/$(DEPDIR)/string.Plo # am--include-marker
+#include wizard/$(DEPDIR)/thread.Plo # am--include-marker
+#include wizard/$(DEPDIR)/timer.Plo # am--include-marker
+#include wizard/$(DEPDIR)/token.Plo # am--include-marker
+#include wizard/$(DEPDIR)/twofish.Plo # am--include-marker
+#include wizard/$(DEPDIR)/utility.Plo # am--include-marker
+#include wizard/$(DEPDIR)/version.Plo # am--include-marker
+#include wizard/$(DEPDIR)/wizard.Plo # am--include-marker
+#include wizard/$(DEPDIR)/xml-tree.Plo # am--include-marker
+#include wizard/$(DEPDIR)/zip.Plo # am--include-marker
 
 $(am__depfiles_remade):
 	@$(MKDIR_P) $(@D)
@@ -1917,42 +1921,42 @@ $(am__depfiles_remade):
 am--depfiles: $(am__depfiles_remade)
 
 .c.o:
-	$(AM_V_CC)depbase=`echo $@ | sed 's|[^/]*$$|$(DEPDIR)/&|;s|\.o$$||'`;\
-	$(COMPILE) -MT $@ -MD -MP -MF $$depbase.Tpo -c -o $@ $< &&\
-	$(am__mv) $$depbase.Tpo $$depbase.Po
-#	$(AM_V_CC)source='$<' object='$@' libtool=no \
-#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) \
-#	$(AM_V_CC_no)$(COMPILE) -c -o $@ $<
+#	$(AM_V_CC)depbase=`echo $@ | sed 's|[^/]*$$|$(DEPDIR)/&|;s|\.o$$||'`;\
+#	$(COMPILE) -MT $@ -MD -MP -MF $$depbase.Tpo -c -o $@ $< &&\
+#	$(am__mv) $$depbase.Tpo $$depbase.Po
+#	$(AM_V_CC)source='$<' object='$@' libtool=no 
+#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) 
+	$(AM_V_CC)$(COMPILE) -c -o $@ $<
 
 .c.obj:
-	$(AM_V_CC)depbase=`echo $@ | sed 's|[^/]*$$|$(DEPDIR)/&|;s|\.obj$$||'`;\
-	$(COMPILE) -MT $@ -MD -MP -MF $$depbase.Tpo -c -o $@ `$(CYGPATH_W) '$<'` &&\
-	$(am__mv) $$depbase.Tpo $$depbase.Po
-#	$(AM_V_CC)source='$<' object='$@' libtool=no \
-#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) \
-#	$(AM_V_CC_no)$(COMPILE) -c -o $@ `$(CYGPATH_W) '$<'`
+#	$(AM_V_CC)depbase=`echo $@ | sed 's|[^/]*$$|$(DEPDIR)/&|;s|\.obj$$||'`;\
+#	$(COMPILE) -MT $@ -MD -MP -MF $$depbase.Tpo -c -o $@ `$(CYGPATH_W) '$<'` &&\
+#	$(am__mv) $$depbase.Tpo $$depbase.Po
+#	$(AM_V_CC)source='$<' object='$@' libtool=no 
+#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) 
+	$(AM_V_CC)$(COMPILE) -c -o $@ `$(CYGPATH_W) '$<'`
 
 .c.lo:
-	$(AM_V_CC)depbase=`echo $@ | sed 's|[^/]*$$|$(DEPDIR)/&|;s|\.lo$$||'`;\
-	$(LTCOMPILE) -MT $@ -MD -MP -MF $$depbase.Tpo -c -o $@ $< &&\
-	$(am__mv) $$depbase.Tpo $$depbase.Plo
-#	$(AM_V_CC)source='$<' object='$@' libtool=yes \
-#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) \
-#	$(AM_V_CC_no)$(LTCOMPILE) -c -o $@ $<
+#	$(AM_V_CC)depbase=`echo $@ | sed 's|[^/]*$$|$(DEPDIR)/&|;s|\.lo$$||'`;\
+#	$(LTCOMPILE) -MT $@ -MD -MP -MF $$depbase.Tpo -c -o $@ $< &&\
+#	$(am__mv) $$depbase.Tpo $$depbase.Plo
+#	$(AM_V_CC)source='$<' object='$@' libtool=yes 
+#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) 
+	$(AM_V_CC)$(LTCOMPILE) -c -o $@ $<
 
 tests/validate-validate.o: tests/validate.c
-	$(AM_V_CC)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -MT tests/validate-validate.o -MD -MP -MF tests/$(DEPDIR)/validate-validate.Tpo -c -o tests/validate-validate.o `test -f 'tests/validate.c' || echo '$(srcdir)/'`tests/validate.c
-	$(AM_V_at)$(am__mv) tests/$(DEPDIR)/validate-validate.Tpo tests/$(DEPDIR)/validate-validate.Po
-#	$(AM_V_CC)source='tests/validate.c' object='tests/validate-validate.o' libtool=no \
-#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) \
-#	$(AM_V_CC_no)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -c -o tests/validate-validate.o `test -f 'tests/validate.c' || echo '$(srcdir)/'`tests/validate.c
+#	$(AM_V_CC)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -MT tests/validate-validate.o -MD -MP -MF tests/$(DEPDIR)/validate-validate.Tpo -c -o tests/validate-validate.o `test -f 'tests/validate.c' || echo '$(srcdir)/'`tests/validate.c
+#	$(AM_V_at)$(am__mv) tests/$(DEPDIR)/validate-validate.Tpo tests/$(DEPDIR)/validate-validate.Po
+#	$(AM_V_CC)source='tests/validate.c' object='tests/validate-validate.o' libtool=no 
+#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) 
+	$(AM_V_CC)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -c -o tests/validate-validate.o `test -f 'tests/validate.c' || echo '$(srcdir)/'`tests/validate.c
 
 tests/validate-validate.obj: tests/validate.c
-	$(AM_V_CC)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -MT tests/validate-validate.obj -MD -MP -MF tests/$(DEPDIR)/validate-validate.Tpo -c -o tests/validate-validate.obj `if test -f 'tests/validate.c'; then $(CYGPATH_W) 'tests/validate.c'; else $(CYGPATH_W) '$(srcdir)/tests/validate.c'; fi`
-	$(AM_V_at)$(am__mv) tests/$(DEPDIR)/validate-validate.Tpo tests/$(DEPDIR)/validate-validate.Po
-#	$(AM_V_CC)source='tests/validate.c' object='tests/validate-validate.obj' libtool=no \
-#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) \
-#	$(AM_V_CC_no)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -c -o tests/validate-validate.obj `if test -f 'tests/validate.c'; then $(CYGPATH_W) 'tests/validate.c'; else $(CYGPATH_W) '$(srcdir)/tests/validate.c'; fi`
+#	$(AM_V_CC)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -MT tests/validate-validate.obj -MD -MP -MF tests/$(DEPDIR)/validate-validate.Tpo -c -o tests/validate-validate.obj `if test -f 'tests/validate.c'; then $(CYGPATH_W) 'tests/validate.c'; else $(CYGPATH_W) '$(srcdir)/tests/validate.c'; fi`
+#	$(AM_V_at)$(am__mv) tests/$(DEPDIR)/validate-validate.Tpo tests/$(DEPDIR)/validate-validate.Po
+#	$(AM_V_CC)source='tests/validate.c' object='tests/validate-validate.obj' libtool=no 
+#	DEPDIR=$(DEPDIR) $(CCDEPMODE) $(depcomp) 
+	$(AM_V_CC)$(CC) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(tests_validate_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS) -c -o tests/validate-validate.obj `if test -f 'tests/validate.c'; then $(CYGPATH_W) 'tests/validate.c'; else $(CYGPATH_W) '$(srcdir)/tests/validate.c'; fi`
 
 mostlyclean-libtool:
 	-rm -f *.lo
@@ -2922,25 +2926,28 @@ dist-hook:
 	  cd $(srcdir) && \
 	  ( \
 	    for dir in $(DISTDIRS) ; do \
-	      find $$dir -depth -print | egrep -v '(~$$)|(/CVS)|(/\.#)|(/\.deps)|(/\.svn)' \
-	        | cpio -pdum $$builddir/$(distdir) 2> /dev/null ; \
+	      test -d "$$dir" || continue ; \
+	      find $$dir -depth -print | grep -E -v '(~$$)|(/CVS)|(/\.#)|(/\.deps)|(/\.svn)|(/\.git)' \
+	        | cpio -pdum "$$builddir/$(distdir)" || exit 1 ; \
 	    done \
 	  ) \
 	)
 install-data-html:
-	$(mkinstalldirs) $(DESTDIR)$(pkgdocdir)
-	$(INSTALL_DATA) $(srcdir)/index.html $(DESTDIR)$(pkgdocdir)
+	$(MKDIR_P) "$(DESTDIR)$(pkgdocdir)"
+	$(INSTALL_DATA) $(srcdir)/index.html "$(DESTDIR)$(pkgdocdir)"
 	@for dir in $(DOCDIRS) ; do \
-	  $(mkinstalldirs) $(DESTDIR)$(pkgdocdir)/$$dir && \
+	  test -d "$(srcdir)/$$dir" || continue ; \
+	  $(MKDIR_P) "$(DESTDIR)$(pkgdocdir)/$$dir" || exit 1 ; \
 	  for file in $(srcdir)/$$dir/*.* ; do \
+	    test -f "$$file" || continue ; \
 	    echo "$(INSTALL_DATA) $$file $(DESTDIR)$(pkgdocdir)/$$dir" ; \
-	    $(INSTALL_DATA) "$$file" $(DESTDIR)$(pkgdocdir)/$$dir ; \
+	    $(INSTALL_DATA) "$$file" "$(DESTDIR)$(pkgdocdir)/$$dir" || exit 1 ; \
 	  done ; \
 	done
 uninstall-data-html:
-	rm -f $(DESTDIR)$(pkgdocdir)/index.html
+	rm -f "$(DESTDIR)$(pkgdocdir)/index.html"
 	for dir in $(DOCDIRS) ; do \
-	  rm -f -r $(DESTDIR)$(pkgdocdir)/$$dir ; \
+	  rm -f -r "$(DESTDIR)$(pkgdocdir)/$$dir" ; \
 	done
 
 # Ensure that version.h at $(srcdir)/wizard/version.h is kept up to date.
@@ -2975,9 +2982,7 @@ $(DIST_ARCHIVE_SRPM) srpm: dist
 .PHONY: rpm
 rpm: dist
 	rm -rf $(RPMDIR)
-	$(mkinstalldirs) $(RPMDIR)
-	$(mkinstalldirs) $(RPMDIR)/BUILD
-	$(mkinstalldirs) $(RPMDIR)/RPMS
+	$(MKDIR_P) $(RPMDIR)/BUILD $(RPMDIR)/RPMS
 	$(RPM) --define="_sourcedir `pwd`" --define="_rpmdir `pwd`/$(RPMDIR)/RPMS" --define="_builddir `pwd`/$(RPMDIR)/BUILD" --nodeps -bb WizardsToolkit.spec
 	@echo ==============================================================
 	@echo $(DIST_ARCHIVE_RPM) is ready for distribution.

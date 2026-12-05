@@ -219,8 +219,8 @@
 /* Define to 1 if you have the <ndir.h> header file, and it defines 'DIR'. */
 #undef HAVE_NDIR_H
 
-/* Define to 1 if you have the 'newloacle' function. */
-#undef HAVE_NEWLOACLE
+/* Define to 1 if you have the 'newlocale' function. */
+#undef HAVE_NEWLOCALE
 
 /* Define to 1 if you have the 'pclose' function. */
 #undef HAVE_PCLOSE
