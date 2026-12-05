@@ -118,6 +118,7 @@ WizardExport MD5Info *AcquireMD5Info(void)
     ThrowWizardFatalError(HashDomain,MemoryError);
   md5_info->timestamp=time((time_t *) NULL);
   md5_info->signature=WizardSignature;
+  (void) InitializeMD5(md5_info);  /* never hash with an undefined state */
   return(md5_info);
 }
 
@@ -149,10 +150,17 @@ WizardExport MD5Info *DestroyMD5Info(MD5Info *md5_info)
   assert(md5_info != (MD5Info *) NULL);
   assert(md5_info->signature == WizardSignature);
   if (md5_info->accumulator != (unsigned int *) NULL)
-    md5_info->accumulator=(unsigned int *)
-      RelinquishWizardMemory(md5_info->accumulator);
+    {
+      (void) ResetWizardMemory(md5_info->accumulator,0,4*
+        sizeof(*md5_info->accumulator));
+      md5_info->accumulator=(unsigned int *)
+        RelinquishWizardMemory(md5_info->accumulator);
+    }
   if (md5_info->message != (StringInfo *) NULL)
-    md5_info->message=DestroyStringInfo(md5_info->message);
+    {
+      ResetStringInfo(md5_info->message);
+      md5_info->message=DestroyStringInfo(md5_info->message);
+    }
   if (md5_info->digest != (StringInfo *) NULL)
     md5_info->digest=DestroyStringInfo(md5_info->digest);
   md5_info->signature=(~WizardSignature);

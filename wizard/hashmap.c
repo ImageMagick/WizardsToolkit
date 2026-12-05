@@ -40,7 +40,7 @@
 */
 
 /*
-  Increde declarations.
+  Include declarations.
 */
 #include "wizard/studio.h"
 #include "wizard/exception.h"
@@ -906,12 +906,13 @@ WizardExport size_t HashStringType(const void *string)
   InitializeHash(hashmap_info);
   message=StringToStringInfo((const char *) string);
   UpdateHash(hashmap_info,message);
+  message=DestroyStringInfo(message);
   FinalizeHash(hashmap_info);
   hash=0;
   digest=GetHashDigest(hashmap_info);
   datum=GetStringInfoDatum(digest);
   for (i=0; i < GetStringInfoLength(digest); i++)
-    hash^=datum[i];
+    hash=(hash << 8) ^ (hash >> (8*sizeof(hash)-8)) ^ datum[i];
   hashmap_info=DestroyHashInfo(hashmap_info);
   return(hash);
 }
@@ -953,10 +954,13 @@ WizardExport size_t HashStringInfoType(const void *string)
     *datum;
 
   message=(StringInfo *) string;
-  hash=0;
+  hash=(size_t) 2166136261U;  /* FNV-1a */
   datum=GetStringInfoDatum(message);
   for (i=0; i < GetStringInfoLength(message); i++)
+  {
     hash^=datum[i];
+    hash*=(size_t) 16777619U;
+  }
   return(hash);
 }
 
@@ -1046,8 +1050,7 @@ WizardExport WizardBooleanType InsertValueInLinkedList(
               element=element->next;
               next->next=element->next;
             }
-            next=next->next;
-            element->next=next;
+            element->next=next;  /* link the new element in */
             if (list_info->next == next->next)
               list_info->next=next;
           }
@@ -1123,11 +1126,17 @@ WizardExport WizardBooleanType InsertValueInSortedLinkedList(
       {
         if (i == 0)
           {
-            *replace=next->next->value;
-            next->next=next->next->next;
-            if (element != (ElementInfo *) NULL)
-              element->next=(ElementInfo *) RelinquishWizardMemory(
-                element->next);
+            ElementInfo
+              *replaced;
+
+            replaced=next->next;
+            *replace=replaced->value;
+            next->next=replaced->next;
+            if (list_info->next == replaced)
+              list_info->next=next;
+            if (list_info->tail == replaced)
+              list_info->tail=next;
+            replaced=(ElementInfo *) RelinquishWizardMemory(replaced);
             list_info->elements--;
           }
         if (element != (ElementInfo *) NULL)
@@ -1324,12 +1333,12 @@ WizardExport HashmapInfo *NewHashmap(const size_t capacity,
   hashmap_info->relinquish_key=relinquish_key;
   hashmap_info->relinquish_value=relinquish_value;
   hashmap_info->entries=0;
-  hashmap_info->capacity=capacity;
+  hashmap_info->capacity=capacity == 0 ? 17 : capacity;
   hashmap_info->map=(LinkedListInfo **) AcquireQuantumMemory((size_t)
-    capacity+1UL,sizeof(*hashmap_info->map));
+    hashmap_info->capacity+1UL,sizeof(*hashmap_info->map));
   if (hashmap_info->map == (LinkedListInfo **) NULL)
     ThrowWizardFatalError(CacheDomain,MemoryError);
-  (void) memset(hashmap_info->map,0,(size_t) capacity*
+  (void) memset(hashmap_info->map,0,(size_t) (hashmap_info->capacity+1UL)*
     sizeof(*hashmap_info->map));
   hashmap_info->semaphore=AcquireSemaphoreInfo();
   hashmap_info->signature=WizardSignature;
@@ -1450,7 +1459,7 @@ static WizardBooleanType IncreaseHashmapCapacity(HashmapInfo *hashmap_info)
     sizeof(*map));
   if (map == (LinkedListInfo **) NULL)
     return(WizardFalse);
-  (void) memset(map,0,(size_t) capacity*sizeof(*map));
+  (void) memset(map,0,(size_t) (capacity+1UL)*sizeof(*map));
   /*
     Copy entries to new hashmap with increased capacity.
   */
@@ -1475,6 +1484,8 @@ static WizardBooleanType IncreaseHashmapCapacity(HashmapInfo *hashmap_info)
           map[entry->hash % capacity]=map_info;
         }
       map_info->next=element;
+      if (map_info->head == (ElementInfo *) NULL)
+        map_info->tail=element;  /* first element pushed is the tail */
       element->next=map_info->head;
       map_info->head=element;
       map_info->elements++;
@@ -1503,10 +1514,14 @@ WizardExport WizardBooleanType PutEntryInHashmap(HashmapInfo *hashmap_info,
    size_t
     i;
 
+  WizardBooleanType
+    replaced;
+
   assert(hashmap_info != (HashmapInfo *) NULL);
   assert(hashmap_info->signature == WizardSignature);
   if ((key == (void *) NULL) || (value == (void *) NULL))
     return(WizardFalse);
+  replaced=WizardFalse;
   next=(EntryInfo *) AcquireWizardMemory(sizeof(*next));
   if (next == (EntryInfo *) NULL)
     return(WizardFalse);
@@ -1543,6 +1558,7 @@ WizardExport WizardBooleanType PutEntryInHashmap(HashmapInfo *hashmap_info,
                 if (hashmap_info->relinquish_value != (void *(*)(void *)) NULL)
                   entry->value=hashmap_info->relinquish_value(entry->value);
                 entry=(EntryInfo *) RelinquishWizardMemory(entry);
+                replaced=WizardTrue;
                 break;
               }
           }
@@ -1555,13 +1571,14 @@ WizardExport WizardBooleanType PutEntryInHashmap(HashmapInfo *hashmap_info,
       UnlockSemaphoreInfo(hashmap_info->semaphore);
       return(WizardFalse);
     }
+  if (replaced == WizardFalse)
+    hashmap_info->entries++;
+  /*
+    The entry is already stored; a failed resize only costs performance and
+    must not report failure (the caller would free a key/value still in use).
+  */
   if (list_info->elements >= (hashmap_info->capacity-1))
-    if (IncreaseHashmapCapacity(hashmap_info) == WizardFalse)
-      {
-        UnlockSemaphoreInfo(hashmap_info->semaphore);
-        return(WizardFalse);
-      }
-  hashmap_info->entries++;
+    (void) IncreaseHashmapCapacity(hashmap_info);
   UnlockSemaphoreInfo(hashmap_info->semaphore);
   return(WizardTrue);
 }
@@ -1609,6 +1626,8 @@ WizardExport void *RemoveElementByValueFromLinkedList(LinkedListInfo *list_info,
         list_info->next=list_info->head->next;
       next=list_info->head;
       list_info->head=list_info->head->next;
+      if (list_info->head == (ElementInfo *) NULL)
+        list_info->tail=(ElementInfo *) NULL;
       next=(ElementInfo *) RelinquishWizardMemory(next);
     }
   else
@@ -1688,6 +1707,8 @@ WizardExport void *RemoveElementFromLinkedList(LinkedListInfo *list_info,
       value=list_info->head->value;
       next=list_info->head;
       list_info->head=list_info->head->next;
+      if (list_info->head == (ElementInfo *) NULL)
+        list_info->tail=(ElementInfo *) NULL;
       next=(ElementInfo *) RelinquishWizardMemory(next);
     }
   else

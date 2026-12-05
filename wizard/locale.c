@@ -255,7 +255,11 @@ static SplayTreeInfo *AcquireLocaleSplayTree(const char *filename,
 static void DestroyCLocale(void)
 {
   if (c_locale != (locale_t) NULL)
+#if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT) && !defined(WIZARDSTOOLKIT_HAVE_NEWLOCALE)
+    _free_locale(c_locale);  /* allocated with _create_locale() */
+#else
     freelocale(c_locale);
+#endif
   c_locale=(locale_t) NULL;
 }
 #endif
@@ -457,7 +461,7 @@ WizardExport ssize_t FormatLocaleStringList(char *string,const size_t length,
 #else
   n=(ssize_t) vsprintf(string,format,operands);
 #endif
-  if (n < 0)
+  if ((n < 0) && (length != 0))
     string[length-1]='\0';
   return(n);
 }
@@ -698,6 +702,7 @@ WizardExport char **GetLocaleList(const char *pattern,
   if (messages == (char **) NULL)
     return((char **) NULL);
   LockSemaphoreInfo(locale_semaphore);
+  ResetSplayTreeIterator(locale_cache);  /* else the first tag is skipped */
   p=(const LocaleInfo *) GetNextValueInSplayTree(locale_cache);
   for (i=0; p != (const LocaleInfo *) NULL; )
   {
@@ -837,7 +842,7 @@ WizardExport LinkedListInfo *GetLocaleOptions(const char *filename,
         xml=AcquireStringInfo(0);
         SetStringInfoLength(xml,strlen(blob)+1);
         SetStringInfoDatum(xml,(unsigned char *) blob);
-        blob=(char *) RelinquishMagickMemory(blob);
+        blob=(char *) RelinquishWizardMemory(blob);
         SetStringInfoPath(xml,filename);
         (void) AppendValueToLinkedList(messages,xml);
       }
@@ -1280,7 +1285,7 @@ static WizardBooleanType LoadLocaleCache(SplayTreeInfo *locale_cache,
             }
           if (LocaleCompare(keyword,"file") == 0)
             {
-              if (depth > 200)
+              if (depth > MaxRecursionDepth)
                 (void) ThrowWizardException(exception,GetWizardModule(),
                   ConfigureError,"include element nested too deeply: `%s'",
                     token);
@@ -1400,7 +1405,7 @@ static WizardBooleanType LoadLocaleCache(SplayTreeInfo *locale_cache,
             continue;
           }
         token[strlen(token)-1]='\0';
-        (void) CopyWizardString(token,token+1,WizardLocaleExtent);
+        (void) memmove(token,token+1,strlen(token));  /* overlapping copy */
         (void) ConcatenateWizardString(tag,token,WizardLocaleExtent);
         (void) ConcatenateWizardString(tag,"/",WizardLocaleExtent);
         continue;

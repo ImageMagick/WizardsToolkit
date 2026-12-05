@@ -163,10 +163,16 @@ WizardExport SHA1Info *DestroySHA1Info(SHA1Info *sha_info)
   assert(sha_info != (SHA1Info *) NULL);
   assert(sha_info->signature == WizardSignature);
   if (sha_info->accumulator != (unsigned int *) NULL)
+    (void) ResetWizardMemory(sha_info->accumulator,0,SHA1Blocksize*
+      sizeof(*sha_info->accumulator));
+  if (sha_info->accumulator != (unsigned int *) NULL)
     sha_info->accumulator=(unsigned int *)
       RelinquishWizardMemory(sha_info->accumulator);
   if (sha_info->message != (StringInfo *) NULL)
-    sha_info->message=DestroyStringInfo(sha_info->message);
+    {
+      ResetStringInfo(sha_info->message);
+      sha_info->message=DestroyStringInfo(sha_info->message);
+    }
   if (sha_info->digest != (StringInfo *) NULL)
     sha_info->digest=DestroyStringInfo(sha_info->digest);
   sha_info->signature=(~WizardSignature);
@@ -445,50 +451,20 @@ static void TransformSHA1(SHA1Info *sha_info)
     C,
     D,
     E,
-    shift,
     T,
     W[80];
 
-  shift=32;
+  /*
+    Load the block as big-endian words byte by byte: portable, alignment-safe
+    and free of strict-aliasing undefined behavior.
+  */
   p=GetStringInfoDatum(sha_info->message);
-  if (sha_info->lsb_first == WizardFalse)
-    {
-      if (sizeof(unsigned int) <= 4)
-        for (i=0; i < 16; i++)
-        {
-          T=(*((unsigned int *) p));
-          p+=4;
-          W[i]=Trunc32(T);
-        }
-      else
-        for (i=0; i < 16; i+=2)
-        {
-          T=(*((unsigned int *) p));
-          p+=8;
-          W[i]=Trunc32(T >> shift);
-          W[i+1]=Trunc32(T);
-        }
-    }
-  else
-    if (sizeof(unsigned int) <= 4)
-      for (i=0; i < 16; i++)
-      {
-        T=(*((unsigned int *) p));
-        p+=4;
-        W[i]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-      }
-    else
-      for (i=0; i < 16; i+=2)
-      {
-        T=(*((unsigned int *) p));
-        p+=8;
-        W[i]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-        T>>=shift;
-        W[i+1]=((T << 24) & 0xff000000) | ((T << 8) & 0x00ff0000) |
-          ((T >> 8) & 0x0000ff00) | ((T >> 24) & 0x000000ff);
-      }
+  for (i=0; i < 16; i++)
+  {
+    W[i]=((unsigned int) p[0] << 24) | ((unsigned int) p[1] << 16) |
+      ((unsigned int) p[2] << 8) | (unsigned int) p[3];
+    p+=4;
+  }
   /*
     Copy accumulator to registers.
   */
@@ -614,7 +590,7 @@ WizardExport WizardBooleanType UpdateSHA1(SHA1Info *sha_info,
   if (length < sha_info->low_order)
     sha_info->high_order++;
   sha_info->low_order=length;
-  sha_info->high_order+=(unsigned int) n >> 29;
+  sha_info->high_order+=(unsigned int) (n >> 29);
   p=GetStringInfoDatum(message);
   if (sha_info->offset != 0)
     {

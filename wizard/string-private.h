@@ -26,6 +26,12 @@ extern "C" {
 
 static inline double StringToDouble(const char *string,char **sentinal)
 {
+  if (string == (const char *) NULL)
+    {
+      if (sentinal != (char **) NULL)
+        *sentinal=(char *) NULL;
+      return(0.0);
+    }
   return(InterpretLocaleValue(string,sentinal));
 }
 
@@ -38,6 +44,8 @@ static inline double StringToDoubleInterval(const char *string,
   double
     value;
 
+  if (string == (const char *) NULL)
+    return(0.0);
   value=InterpretSiPrefixValue(string,&q);
   if (*q == '%')
     value*=interval/100.0;
@@ -46,6 +54,8 @@ static inline double StringToDoubleInterval(const char *string,
 
 static inline int StringToInteger(const char *value)
 {
+  if (value == (const char *) NULL)
+    return(0);
   return((int) strtol(value,(char **) NULL,10));
 }
 
@@ -58,6 +68,8 @@ static inline long StringToLong(const char *value)
 
 static inline unsigned long StringToUnsignedLong(const char *value)
 {
+  if (value == (const char *) NULL)
+    return(0);
   return(strtoul(value,(char **) NULL,10));
 }
 

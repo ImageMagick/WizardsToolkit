@@ -48,7 +48,7 @@
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   M a g i c k C r e a t e T h r e a d K e y                                 %
+%   W i z a r d C r e a t e T h r e a d K e y                                 %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -65,12 +65,15 @@ WizardExport WizardBooleanType WizardCreateThreadKey(WizardThreadKey *key)
 {
 #if defined(WIZARDSTOOLKIT_THREAD_SUPPORT)
   return(pthread_key_create(key,NULL) == 0 ? WizardTrue : WizardFalse);
-#elif defined(MAGICKORE_HAVE_WINTHREADS)
+#elif defined(WIZARDSTOOLKIT_HAVE_WINTHREADS)
   *key=TlsAlloc();
   return(*key != TLS_OUT_OF_INDEXES ? WizardTrue : WizardFalse);
 #else
-  *key=AcquireWizardMemory(sizeof(key));
-  return(*key != (void *) NULL ? WizardTrue : WizardFalse);
+  *key=(WizardThreadKey) AcquireWizardMemory(sizeof(**key));
+  if (*key == (WizardThreadKey) NULL)
+    return(WizardFalse);
+  **key=0;  /* a fresh key has no value, as with pthread/TLS keys */
+  return(WizardTrue);
 #endif
 }
 
@@ -79,7 +82,7 @@ WizardExport WizardBooleanType WizardCreateThreadKey(WizardThreadKey *key)
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   M a g i c k D e l e t e T h r e a d K e y                                 %
+%   W i z a r d D e l e t e T h r e a d K e y                                 %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -87,7 +90,7 @@ WizardExport WizardBooleanType WizardCreateThreadKey(WizardThreadKey *key)
 %
 %  WizardDeleteThreadKey() deletes a thread key.
 %
-%  The format of the AcquireAESInfo method is:
+%  The format of the WizardDeleteThreadKey method is:
 %
 %      WizardBooleanType WizardDeleteThreadKey(WizardThreadKey key)
 %
@@ -100,7 +103,7 @@ WizardExport WizardBooleanType WizardDeleteThreadKey(WizardThreadKey key)
 {
 #if defined(WIZARDSTOOLKIT_THREAD_SUPPORT)
   return(pthread_key_delete(key) == 0 ? WizardTrue : WizardFalse);
-#elif defined(MAGICKORE_HAVE_WINTHREADS)
+#elif defined(WIZARDSTOOLKIT_HAVE_WINTHREADS)
   return(TlsFree(key) != 0 ? WizardTrue : WizardFalse);
 #else
   key=(WizardThreadKey) RelinquishWizardMemory(key);
@@ -114,7 +117,7 @@ WizardExport WizardBooleanType WizardDeleteThreadKey(WizardThreadKey key)
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   M a g i c k G e t T h r e a d V a l u e                                   %
+%   W i z a r d G e t T h r e a d V a l u e                                   %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -135,7 +138,7 @@ WizardExport void *WizardGetThreadValue(WizardThreadKey key)
 {
 #if defined(WIZARDSTOOLKIT_THREAD_SUPPORT)
   return(pthread_getspecific(key));
-#elif defined(MAGICKORE_HAVE_WINTHREADS)
+#elif defined(WIZARDSTOOLKIT_HAVE_WINTHREADS)
   return(TlsGetValue(key));
 #else
   return((void *) (*key));
@@ -147,7 +150,7 @@ WizardExport void *WizardGetThreadValue(WizardThreadKey key)
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   M a g i c k S e t T h r e a d V a l u e                                   %
+%   W i z a r d S e t T h r e a d V a l u e                                   %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -172,7 +175,7 @@ WizardExport WizardBooleanType WizardSetThreadValue(WizardThreadKey key,
 {
 #if defined(WIZARDSTOOLKIT_THREAD_SUPPORT)
   return(pthread_setspecific(key,value) == 0 ? WizardTrue : WizardFalse);
-#elif defined(MAGICKORE_HAVE_WINTHREADS)
+#elif defined(WIZARDSTOOLKIT_HAVE_WINTHREADS)
   return(TlsSetValue(key,(void *) value) != 0 ? WizardTrue : WizardFalse);
 #else
   *key=(size_t) value;

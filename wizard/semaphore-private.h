@@ -44,19 +44,36 @@ static WizardBooleanType
 static inline void DestroyWizardMutex(void)
 {
 #if defined(WIZARDSTOOLKIT_OPENMP_SUPPORT)
-  if (active_mutex != WizardFalse)
-    omp_destroy_lock(&semaphore_mutex);
-#endif
+  /*
+    Serialize the check-and-destroy so two threads cannot race on the lock.
+  */
+#pragma omp critical (WizardsToolkitSemaphoreMutex)
+  {
+    if (active_mutex != WizardFalse)
+      omp_destroy_lock(&semaphore_mutex);
+    active_mutex=WizardFalse;
+  }
+#else
   active_mutex=WizardFalse;
+#endif
 }
 
 static inline void InitializeWizardMutex(void)
 {
 #if defined(WIZARDSTOOLKIT_OPENMP_SUPPORT)
-  if (active_mutex == WizardFalse)
-    omp_init_lock(&semaphore_mutex);
-#endif
+  /*
+    Serialize the check-and-initialize: two threads seeing active_mutex false
+    would both call omp_init_lock() on the same lock.
+  */
+#pragma omp critical (WizardsToolkitSemaphoreMutex)
+  {
+    if (active_mutex == WizardFalse)
+      omp_init_lock(&semaphore_mutex);
+    active_mutex=WizardTrue;
+  }
+#else
   active_mutex=WizardTrue;
+#endif
 }
 
 static inline void LockWizardMutex(void)

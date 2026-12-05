@@ -176,7 +176,7 @@ WizardExport WizardBooleanType ContinueTimer(TimerInfo *timer_info)
 WizardExport TimerInfo *DestroyTimerInfo(TimerInfo *timer_info)
 {
   WizardAssert(CipherDomain,timer_info != (TimerInfo *) NULL);
-	WizardAssert(CipherDomain,timer_info->signature == WizardSignature);
+  WizardAssert(CipherDomain,timer_info->signature == WizardSignature);
   timer_info->signature=(~WizardSignature);
   timer_info=(TimerInfo *) RelinquishWizardMemory(timer_info);
   return(timer_info);
@@ -203,11 +203,27 @@ WizardExport TimerInfo *DestroyTimerInfo(TimerInfo *timer_info)
 */
 static double ElapsedTime(void)
 {
-#if defined(WIZARDSTOOLKIT_HAVE_TIMES) && defined(WIZARDSTOOLKIT_HAVE_SYSCONF)
+#if defined(WIZARDSTOOLKIT_HAVE_CLOCK_GETTIME) && defined(CLOCK_MONOTONIC)
+  struct timespec
+    timer;
+
+  /*
+    A monotonic clock neither wraps like times() nor jumps with wall time.
+  */
+  if (clock_gettime(CLOCK_MONOTONIC,&timer) == 0)
+    return((double) timer.tv_sec+1.0e-9*(double) timer.tv_nsec);
+  return((double) clock()/CLOCKS_PER_SEC);
+#elif defined(WIZARDSTOOLKIT_HAVE_TIMES) && defined(WIZARDSTOOLKIT_HAVE_SYSCONF)
+  long
+    ticks;
+
   struct tms
     timer;
 
-  return((double) times(&timer)/sysconf(_SC_CLK_TCK));
+  ticks=sysconf(_SC_CLK_TCK);
+  if (ticks <= 0)
+    ticks=CLOCKS_PER_SEC;
+  return((double) times(&timer)/ticks);
 #else
 #if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT)
   return(NTElapsedTime());
@@ -458,11 +474,17 @@ static void StopTimer(TimerInfo *timer_info)
 static double UserTime(void)
 {
 #if defined(WIZARDSTOOLKIT_HAVE_TIMES) && defined(WIZARDSTOOLKIT_HAVE_SYSCONF)
+  long
+    ticks;
+
   struct tms
     timer;
 
+  ticks=sysconf(_SC_CLK_TCK);
+  if (ticks <= 0)
+    ticks=CLOCKS_PER_SEC;
   (void) times(&timer);
-  return((double) (timer.tms_utime+timer.tms_stime)/sysconf(_SC_CLK_TCK));
+  return((double) (timer.tms_utime+timer.tms_stime)/ticks);
 #else
 #if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT)
   return(NTUserTime());

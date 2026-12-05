@@ -411,7 +411,7 @@ AC_OPENMP([C])
 CFLAGS="$OPENMP_CFLAGS $CFLAGS"
 WIZARD_PCFLAGS="$WIZARD_PCFLAGS $OPENMP_CFLAGS"
 AC_SUBST(OPENMP_CFLAGS)
-AC_CHECK_DECL([_OPENMP],[OPENMP_ENABLED='yes'],[OPENMP_ENABLED='yes'],[])
+AC_CHECK_DECL([_OPENMP],[OPENMP_ENABLED='yes'],[OPENMP_ENABLED='no'],[])
 
 ########
 #
@@ -428,13 +428,13 @@ if test "$enable_largefile" != no; then
         ;;
     unknown)
         AC_MSG_CHECKING([for native large file support])
-        AC_RUN_IFELSE([AC_LANG_PROGRAM([#include <unistd.h>
-          main () {
-          exit(!(sizeof(off_t) == 8));
-        }])],
+        AC_RUN_IFELSE([AC_LANG_PROGRAM([[#include <sys/types.h>
+#include <unistd.h>]],
+          [[return(!(sizeof(off_t) == 8));]])],
         [ac_cv_sys_file_offset_bits=64; AC_DEFINE(_FILE_OFFSET_BITS,64)
          AC_MSG_NOTICE([yes])],
-        [AC_MSG_NOTICE([no])])
+        [AC_MSG_NOTICE([no])],
+        [AC_MSG_NOTICE([unknown (cross compiling)])])
         ;;
     *)
         LFS_CPPFLAGS="$LFS_CPPFLAGS -D_FILE_OFFSET_BITS=$ac_cv_sys_file_offset_bits"
@@ -487,8 +487,6 @@ if test "$enable_installed" = 'yes'; then
 else
   DISTCHECK_CONFIG_FLAGS="${DISTCHECK_CONFIG_FLAGS} --disable-installed "
 fi
-LIBS="$LIBS $THREAD_LIBS"
-AC_SUBST(THREAD_LIBS)
 
 # Build an embeddable version of Wizard's Toolkit.
 AC_ARG_ENABLE([embeddable],
@@ -496,7 +494,7 @@ AC_ARG_ENABLE([embeddable],
     [enable_embeddable=$enableval],
     [enable_embeddable='no'])
 
-if test "$with_embeddable" = 'yes'; then
+if test "$enable_embeddable" = 'yes'; then
   AC_DEFINE(EMBEDDABLE_SUPPORT,1,[Build self-contained, embeddable, zero-configuration Wizards Toolkit (experimental)])
 fi
 
@@ -711,7 +709,10 @@ AC_TYPE_UINTMAX_T
 AC_TYPE_UINTPTR_T
 AC_TYPE_UNSIGNED_LONG_LONG_INT
 
-AC_CHECK_TYPES([locale_t], [], [], [[#include <xlocale.h>]])
+AC_CHECK_TYPES([locale_t], [], [], [[#include <locale.h>
+#if defined(HAVE_XLOCALE_H)
+# include <xlocale.h>
+#endif]])
 
 # Obtain size of an 'signed short' and define as SIZEOF_SIGNED_SHORT
 AC_CHECK_SIZEOF(signed short)
@@ -934,7 +935,7 @@ AC_CHECK_DECLS([pread, pwrite],[],[],[
 #include <unistd.h>])
 
 AC_CHECK_DECLS([strlcpy],[],[],[
-#include <strings.h>])
+#include <string.h>])
 
 AC_CHECK_DECLS([vsnprintf],[],[],[
 #include <stdio.h>
@@ -979,7 +980,7 @@ fi
 AM_CONDITIONAL(WITH_WIZARD_PLUS_PLUS, test "$have_wizard_plus_plus" = 'yes')
 
 # Only check for delegate libraries in subdirectories if requested.
-if test "$with_delegate_build" != 'no'; then
+if test "$enable_delegate_build" != 'no'; then
   # Check for delegate sub-directories and add -I & -L options as required.
   # This presumes that delegates are installed as detailed in the Wizard's
   # Toolkit README. If delegates are installed in a standard location where the
@@ -990,7 +991,7 @@ if test "$with_delegate_build" != 'no'; then
   # Most delegates have includes in the same directory as the library, but not all ...
   #
   # Includes
-  for dir in bzlib lcms zlib
+  for dir in bzlib lzma zlib
   do
     if test -d "$builddir/$dir"; then
       CPPFLAGS="$CPPFLAGS -I$builddir/$dir"
@@ -1002,7 +1003,7 @@ if test "$with_delegate_build" != 'no'; then
   done
 
   # Libraries
-  for dir in bzlib lcms zlib
+  for dir in bzlib lzma zlib
   do
     if test -d "$builddir/$dir/.libs"; then
       LDFLAGS="$LDFLAGS -L$builddir/$dir/.libs"
@@ -1029,7 +1030,7 @@ WIZARD_CPPFLAGS="-I$INCLUDE_DIR/${PACKAGE_NAME}-$WIZARD_MAJOR_VERSION $WIZARD_CP
 # Find OpenMP library
 #
 GOMP_LIBS=''
-if test "${OPENMP_ENABLED}" == 'yes'; then
+if test "${OPENMP_ENABLED}" = 'yes'; then
   if test "${GCC}" = "yes"; then
     # Open64 (passes for GCC but uses different OpenMP implementation)
     if test "x$GOMP_LIBS" = x ; then
@@ -1066,27 +1067,10 @@ fi
 AC_SUBST(GOMP_LIBS)
 
 #
-# Find Posix threads library
+# Posix threads were already detected (and THREAD_LIBS added to LIBS) in the
+# "Enable support for threads" section above; a second AX_PTHREAD pass here
+# re-ran the probe and appended THREAD_LIBS to LIBS a third time.
 #
-THREAD_LIBS=''
-have_threads=no
-if test "$with_threads" != 'no'; then
-    AX_PTHREAD()
-    if test "$ax_pthread_ok" = yes; then
-        have_threads=yes
-        DEF_THREAD="$PTHREAD_CFLAGS"
-        CFLAGS="$CFLAGS $DEF_THREAD"
-        CXXFLAGS="$CXXFLAGS $DEF_THREAD"
-        THREAD_LIBS="$PTHREAD_LIBS"
-        if test "$CC" != "$PTHREAD_CC"; then
-            AC_MSG_WARN([Replacing compiler $CC with compiler $PTHREAD_CC to support pthreads.])
-            CC="$PTHREAD_CC"
-        fi
-        AC_DEFINE([THREAD_SUPPORT],[1],[Define if you have POSIX threads libraries and header files.])
-    fi
-fi
-LIBS="$LIBS $THREAD_LIBS"
-AC_SUBST([THREAD_LIBS])
 
 #
 # Check for jemalloc.
@@ -1098,7 +1082,7 @@ if test "$with_jemalloc" != 'no'; then
   AC_MSG_RESULT()
   failed=0
   passed=0
-  AC_CHECK_HEADER([jemalloc/jemalloc.h],[passed=`expr $passed + 1`failed=`expr $failed + 1`])
+  AC_CHECK_HEADER([jemalloc/jemalloc.h],[passed=`expr $passed + 1`],[failed=`expr $failed + 1`])
   AC_CHECK_LIB(jemalloc,[malloc_stats_print],[passed=`expr $passed + 1`],[failed=`expr $failed + 1`],)
   AC_MSG_CHECKING(if jemalloc memory allocation library is complete)
   if test $passed -gt 0; then
@@ -1230,7 +1214,7 @@ if test "$with_bzlib" != 'no'; then
   AC_CHECK_HEADER([bzlib.h],[passed=`expr $passed + 1`],[failed=`expr $failed + 1`])
   AC_CHECK_LIB([bz2],[BZ2_bzDecompress],[found_libbz=`expr $found_libbz + 1`],,)
   if test "$native_win32_build" = 'yes'; then
-    AC_CHECK_LIB([bz2],[_imp__BZ2_decompress],[found_libbz=`expr $found_libbz + 1`],,)
+    AC_CHECK_LIB([bz2],[_imp__BZ2_bzDecompress],[found_libbz=`expr $found_libbz + 1`],,)
   fi
   if test $found_libbz -gt 0; then
     passed=`expr $passed + 1`
@@ -1270,6 +1254,7 @@ if test "$with_lzma" != 'yes' ; then
 fi
 
 LZMA_PKG=""
+have_lzma='no'
 if test "x$with_lzma" = "xyes"; then
     AC_MSG_NOTICE([-------------------------------------------------------------])
     PKG_CHECK_MODULES(LZMA,[liblzma >= 2.9.0], have_lzma=yes, have_lzma=no)
@@ -1278,9 +1263,10 @@ fi
 
 if test "$have_lzma" = 'yes'; then
     AC_DEFINE(LZMA_DELEGATE,1,Define if you have LZMA library)
-    if test "$with_modules" = 'no'; then
-        CPPFLAGS="$LZMA_CFLAGS $CPPFLAGS"
-    fi
+    # There is no --with-modules option, so $with_modules was always empty
+    # and LZMA_CFLAGS was never applied; lzma.h outside the default include
+    # path then failed to compile.
+    CPPFLAGS="$LZMA_CFLAGS $CPPFLAGS"
 fi
 
 AM_CONDITIONAL(LZMA_DELEGATE, test "$have_lzma" = 'yes')
@@ -1357,7 +1343,7 @@ case "${build_os}" in
     DEFINE_INCLUDEARCH_PATH=`$WinPathScript "$DEFINE_INCLUDEARCH_PATH" 1`
     ;;
 esac
-AC_DEFINE_UNQUOTED(INCLUDEARCH_PATH,"$DEFINE_INCLUDE_PATH",[Directory where Wizards Toolkit architecture headers live.])
+AC_DEFINE_UNQUOTED(INCLUDEARCH_PATH,"$DEFINE_INCLUDEARCH_PATH",[Directory where Wizards Toolkit architecture headers live.])
 AC_SUBST(INCLUDEARCH_PATH)
 
 # Subdirectory under lib to place Wizard lib files
@@ -1524,7 +1510,7 @@ AM_CONDITIONAL(ZIP_DELEGATE, test "x$ZIP" != "x" )
 # Check for functions
 #
 WIZARD_FUNC_MMAP_FILEIO
-AC_CHECK_FUNCS([_aligned_malloc atexit clock fchmod fprintf_l ftime getcwd getentropy getexecname getdtablesize getpid getpagesize getrusage gettimeofday gmtime_r isascii isnan localtime_r lstat madvise memmove memset mkdir munmap mkstemp newloacle _NSGetExecutablePath pclose poll popen posix_fallocate posix_memalign pow pread pwrite raise readlink realpath sbrk select strtod strtod_l setvbuf sysconf sigemptyset sigaction spawnvp strlcat strlcpy strcasecmp strncasecmp setlocale strchr strcspn strdup strrchr strspn strstr strtol strtoul times uselocale usleep utime vfprintf vfprintf_l vsprintf vsnprintf vsnprintf_l _wfopen])
+AC_CHECK_FUNCS([_aligned_malloc atexit clock fchmod fprintf_l ftime getcwd getentropy getexecname getdtablesize getpid getpagesize getrusage gettimeofday gmtime_r isascii isnan localtime_r lstat madvise memmove memset mkdir munmap mkstemp newlocale _NSGetExecutablePath pclose poll popen posix_fallocate posix_memalign pow pread pwrite raise readlink realpath sbrk select strtod strtod_l setvbuf sysconf sigemptyset sigaction spawnvp strlcat strlcpy strcasecmp strncasecmp setlocale strchr strcspn strdup strrchr strspn strstr strtol strtoul times uselocale usleep utime vfprintf vfprintf_l vsprintf vsnprintf vsnprintf_l _wfopen])
 
 #
 # Handle special compiler flags
@@ -1559,7 +1545,7 @@ fi
 if test "$with_modules" != 'no'; then
   WIZARD_DEP_LIBS="$USER_LIBS $IPC_LIBS $BZLIB_LIBS $LZMA_LIBS $ZLIB_LIBS $GDI32_LIBS $MATH_LIBS $GOMP_LIBS $UMEM_LIBS $JEMALLOC_LIBS $THREAD_LIBS"
 else
-  WIZARD_DEP_LIBS="$USER_LIBS $IPC_LIBS $BZLIB_LIBS $LZMA_LIBS $ZLIB_LIBS $GDI32_LIBS $MATH_LIBS $UMEM_LIBS $GOMP_LIBS $UMEM_LIBS $JEMALLOC_LIBS $THREAD_LIBS"
+  WIZARD_DEP_LIBS="$USER_LIBS $IPC_LIBS $BZLIB_LIBS $LZMA_LIBS $ZLIB_LIBS $GDI32_LIBS $MATH_LIBS $GOMP_LIBS $UMEM_LIBS $JEMALLOC_LIBS $THREAD_LIBS"
 fi
 WIZARD_EXTRA_DEP_LIBS="$GOMP_LIBS"
 AC_SUBST(WIZARD_DEP_LIBS)

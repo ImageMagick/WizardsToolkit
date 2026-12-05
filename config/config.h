@@ -68,7 +68,7 @@
 
 /* Define to 1 if you have the declaration of 'strlcpy', and to 0 if you
    don't. */
-#define HAVE_DECL_STRLCPY 0
+#define HAVE_DECL_STRLCPY 1
 
 /* Define to 1 if you have the declaration of 'vsnprintf', and to 0 if you
    don't. */
@@ -154,7 +154,7 @@
 #define HAVE_LOCALE_H 1
 
 /* Define to 1 if the system has the type 'locale_t'. */
-/* #undef HAVE_LOCALE_T */
+#define HAVE_LOCALE_T 1
 
 /* Define to 1 if you have the 'localtime_r' function. */
 #define HAVE_LOCALTIME_R 1

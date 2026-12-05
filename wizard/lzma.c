@@ -100,7 +100,7 @@ WizardExport LZMAInfo *AcquireLZMAInfo(const size_t level)
 
   lzma_info=(LZMAInfo *) AcquireWizardMemory(sizeof(*lzma_info));
   if (lzma_info == (LZMAInfo *) NULL)
-    ThrowWizardFatalError(EntropyError,MemoryError);
+    ThrowWizardFatalError(EntropyDomain,MemoryError);
   (void) memset(lzma_info,0,sizeof(*lzma_info));
   lzma_info->chaos=AcquireStringInfo(1);
   lzma_info->level=level;
@@ -168,6 +168,7 @@ WizardExport LZMAInfo *DestroyLZMAInfo(LZMAInfo *lzma_info)
   WizardAssert(EntropyDomain,lzma_info->signature == WizardSignature);
   if (lzma_info->chaos != (StringInfo *) NULL)
     lzma_info->chaos=DestroyStringInfo(lzma_info->chaos);
+  lzma_info->signature=(~WizardSignature);
   lzma_info=(LZMAInfo *) RelinquishWizardMemory(lzma_info);
   return(lzma_info);
 }
@@ -226,6 +227,9 @@ WizardExport WizardBooleanType IncreaseLZMA(LZMAInfo *lzma_info,
     initialize_lzma = LZMA_STREAM_INIT,
     stream;
 
+  size_t
+    extent;
+
   /*
     Increase the message entropy.
   */
@@ -240,8 +244,10 @@ WizardExport WizardBooleanType IncreaseLZMA(LZMAInfo *lzma_info,
   stream.allocator=&allocator;
   stream.next_in=GetStringInfoDatum(message);
   stream.avail_in=GetStringInfoLength(message);
-  SetStringInfoLength(lzma_info->chaos,(size_t) LZMAMaxExtent(
-    GetStringInfoLength(message)));
+  extent=(size_t) lzma_stream_buffer_bound(GetStringInfoLength(message));
+  if (extent < (size_t) LZMAMaxExtent(GetStringInfoLength(message)))
+    extent=(size_t) LZMAMaxExtent(GetStringInfoLength(message));
+  SetStringInfoLength(lzma_info->chaos,extent);
   stream.next_out=GetStringInfoDatum(lzma_info->chaos);
   stream.avail_out=GetStringInfoLength(lzma_info->chaos);
   status=lzma_easy_encoder(&stream,lzma_info->level,LZMA_CHECK_SHA256);
@@ -253,18 +259,16 @@ WizardExport WizardBooleanType IncreaseLZMA(LZMAInfo *lzma_info,
       return(WizardFalse);
     }
   status=lzma_code(&stream,LZMA_RUN);
-  if (status != LZMA_OK)
+  if (status == LZMA_OK)
+    status=lzma_code(&stream,LZMA_FINISH);
+  if (status != LZMA_STREAM_END)
     {
+      /*
+        LZMA_OK here means the output buffer filled before the stream ended,
+        i.e. a truncated result: treat it as an error.
+      */
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
         "unable to increase entropy `%s'",strerror(errno));
-      lzma_end(&stream);
-      return(WizardFalse);
-    }
-  status=lzma_code(&stream,LZMA_FINISH);
-  if ((status != LZMA_STREAM_END) && (status != LZMA_OK))
-    {
-      (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
-        "unable to restore entropy `%s'",strerror(errno));
       lzma_end(&stream);
       return(WizardFalse);
     }
@@ -348,15 +352,9 @@ WizardExport WizardBooleanType RestoreLZMA(LZMAInfo *lzma_info,
       return(WizardFalse);
     }
   status=lzma_code(&stream,LZMA_RUN);
-  if (status < 0)
-    {
-      (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
-        "unable to restore entropy `%s'",strerror(errno));
-      lzma_end(&stream);
-      return(WizardFalse);
-    }
-  status=lzma_code(&stream,LZMA_FINISH);
-  if ((status != LZMA_STREAM_END) && (status != LZMA_OK))
+  if (status == LZMA_OK)
+    status=lzma_code(&stream,LZMA_FINISH);
+  if (status != LZMA_STREAM_END)
     {
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
         "unable to restore entropy `%s'",strerror(errno));

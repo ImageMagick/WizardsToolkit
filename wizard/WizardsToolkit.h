@@ -56,10 +56,19 @@ extern "C" {
 #endif
 
 #if !defined(wizard_restrict)
-# if !defined(_wizardcore_restrict)
-#  define wizard_restrict restrict
-# else
+  /*
+    configure defines _wizardstoolkit_restrict; _wizardcore_restrict was never
+    defined, so the bare C99 keyword was used even by C++ and C89 compilers.
+  */
+# if defined(_wizardstoolkit_restrict)
+#  define wizard_restrict _wizardstoolkit_restrict
+# elif defined(_wizardcore_restrict)
 #  define wizard_restrict _wizardcore_restrict
+# elif defined(__cplusplus) || !defined(__STDC_VERSION__) || \
+    (__STDC_VERSION__ < 199901L)
+#  define wizard_restrict
+# else
+#  define wizard_restrict restrict
 # endif
 #endif
 

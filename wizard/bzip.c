@@ -206,6 +206,7 @@ static void *AcquireBZIPMemory(void *context,int items,int size)
 
 WizardExport void bz_internal_error(int error)
 {
+  (void) error;
   ThrowWizardFatalError(EntropyDomain,AssertError);
 }
 
@@ -218,6 +219,7 @@ WizardExport WizardBooleanType IncreaseBZIP(BZIPInfo *bzip_info,
   const StringInfo *message,ExceptionInfo *exception)
 {
   int
+    level,
     status;
 
   bz_stream
@@ -230,10 +232,22 @@ WizardExport WizardBooleanType IncreaseBZIP(BZIPInfo *bzip_info,
   WizardAssert(EntropyDomain,bzip_info != (BZIPInfo *) NULL);
   WizardAssert(EntropyDomain,bzip_info->signature == WizardSignature);
   WizardAssert(EntropyDomain,message != (const StringInfo *) NULL);
+  if (GetStringInfoLength(message) > (size_t) (((unsigned int) ~0U)/2U))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+        "unable to increase entropy `%s'","message too large");
+      return(WizardFalse);
+    }
+  (void) memset(&stream,0,sizeof(stream));
   stream.bzalloc=AcquireBZIPMemory;
   stream.bzfree=RelinquishBZIPMemory;
   stream.opaque=(void *) NULL;
-  status=BZ2_bzCompressInit(&stream,(int) bzip_info->level,0,0);
+  level=(int) bzip_info->level;
+  if (level < 1)
+    level=1;
+  if (level > 9)
+    level=9;
+  status=BZ2_bzCompressInit(&stream,level,0,0);
   if (status != BZ_OK)
     {
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
@@ -249,6 +263,7 @@ WizardExport WizardBooleanType IncreaseBZIP(BZIPInfo *bzip_info,
   status=BZ2_bzCompress(&stream,BZ_FINISH);
   if (status != BZ_STREAM_END)
     {
+      (void) BZ2_bzCompressEnd(&stream);
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
         "unable to increase entropy `%s'",strerror(errno));
       return(WizardFalse);
@@ -310,6 +325,14 @@ WizardExport WizardBooleanType RestoreBZIP(BZIPInfo *bzip_info,
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(EntropyDomain,bzip_info->signature == WizardSignature);
   WizardAssert(EntropyDomain,message != (const StringInfo *) NULL);
+  if ((GetStringInfoLength(message) > (size_t) ((unsigned int) ~0U)) ||
+      (length > (size_t) ((unsigned int) ~0U)))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+        "unable to restore entropy `%s'","message too large");
+      return(WizardFalse);
+    }
+  (void) memset(&stream,0,sizeof(stream));
   stream.bzalloc=AcquireBZIPMemory;
   stream.bzfree=RelinquishBZIPMemory;
   stream.opaque=(void *) NULL;
@@ -328,6 +351,7 @@ WizardExport WizardBooleanType RestoreBZIP(BZIPInfo *bzip_info,
   status=BZ2_bzDecompress(&stream);
   if (status != BZ_STREAM_END)
     {
+      (void) BZ2_bzDecompressEnd(&stream);
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
         "unable to restore entropy `%s'",strerror(errno));
       return(WizardFalse);

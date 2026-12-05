@@ -74,6 +74,9 @@ struct _FileInfo
   int
     file;
 
+  WizardBooleanType
+    locked;
+
   struct stat
     properties;
 
@@ -176,6 +179,7 @@ static WizardBooleanType AcquireFileLock(FileInfo *file_info,
 
             if ((pid == (ssize_t) getpid()) && (tid == GetWizardThreadId()))
               {
+                file_info->locked=WizardTrue;
                 path=DestroyString(path);
                 UnlockSemaphoreInfo(file_info->semaphore);
                 return(WizardTrue);
@@ -185,24 +189,35 @@ static WizardBooleanType AcquireFileLock(FileInfo *file_info,
               HANDLE
                 handle;
 
-              handle=OpenProcess(PROCESS_ALL_ACCESS,FALSE,(DWORD) pid);
-              active_process=handle == (HANDLE) NULL ? WizardFalse : WizardTrue;
+              handle=OpenProcess(SYNCHRONIZE,FALSE,(DWORD) pid);
+              active_process=WizardTrue;
+              if ((handle == (HANDLE) NULL) &&
+                  (GetLastError() == ERROR_INVALID_PARAMETER))
+                active_process=WizardFalse;  /* no such process */
               if (handle != (HANDLE) NULL)
                 CloseHandle(handle);
             }
 #else
-            active_process=kill((pid_t) pid,0) == -1 ? WizardFalse : WizardTrue;
+            /*
+              EPERM means the owner is alive but belongs to another user.
+            */
+            active_process=WizardTrue;
+            if ((kill((pid_t) pid,0) == -1) && (errno == ESRCH))
+              active_process=WizardFalse;
 #endif
             if (active_process == WizardFalse)
               {
-                if (errno != ESRCH)
-                  break;
-                i--;
+                /*
+                  Stale lock: remove it and retry the acquisition.
+                */
                 if (remove_utf8(path) == -1)
-                  (void) ThrowWizardException(exception,GetWizardModule(),
-                    FileError,"unable to remove file `%s': %s",path,
-                    strerror(errno));
-                break;
+                  {
+                    (void) ThrowWizardException(exception,GetWizardModule(),
+                      FileError,"unable to remove file `%s': %s",path,
+                      strerror(errno));
+                    break;
+                  }
+                continue;
               }
           }
         WizardDelay(1000);
@@ -211,7 +226,7 @@ static WizardBooleanType AcquireFileLock(FileInfo *file_info,
     pid=(ssize_t) getpid();
     status=WriteFileChunk(file_info,&pid,sizeof(pid));
     tid=GetWizardThreadId();
-    status=WriteFileChunk(file_info,&tid,sizeof(tid));
+    status&=WriteFileChunk(file_info,&tid,sizeof(tid));
     if (close(file_info->file) == -1)
       (void) ThrowWizardException(exception,GetWizardModule(),FileError,
         "unable to close file `%s': %s",path,strerror(errno));
@@ -347,7 +362,7 @@ WizardExport FileInfo *AcquireFileInfo(const char *path,
     default:
     {
       (void) ThrowWizardException(exception,GetWizardModule(),FileError,
-        "Invalid file mode `%s'",path);
+        "Invalid file mode `%s'",file_info->path);
       file_info=DestroyFileInfo(file_info,exception);
       return((FileInfo *) NULL);
     }
@@ -400,7 +415,7 @@ WizardExport WizardBooleanType DestroyFile(FileInfo *file_info,
   if (remove_utf8(file_info->path) == -1)
     {
       (void) ThrowWizardException(exception,GetWizardModule(),FileError,
-        "unable to close file `%s': %s",file_info->path,strerror(errno));
+        "unable to remove file `%s': %s",file_info->path,strerror(errno));
       return(WizardFalse);
     }
   return(WizardTrue);
@@ -440,7 +455,14 @@ WizardExport FileInfo *DestroyFileInfo(FileInfo *file_info,
       (void) ThrowWizardException(exception,GetWizardModule(),FileError,
         "unable to close file `%s': %s",file_info->path,strerror(errno));
   file_info->file=(-1);
-  (void) RelinquishFileLock(file_info,exception);
+  if (file_info->locked != WizardFalse)
+    {
+      /*
+        Only remove a lock this FileInfo actually owns, never another's.
+      */
+      (void) RelinquishFileLock(file_info,exception);
+      file_info->locked=WizardFalse;
+    }
   if (file_info->path != (char *) NULL)
     file_info->path=DestroyString(file_info->path);
   file_info->signature=(~WizardSignature);
@@ -621,9 +643,17 @@ WizardExport WizardBooleanType ReadFileChunk(FileInfo *file_info,void *data,
       WizardMaxBufferExtent));
     if (count <= 0)
       {
+        /*
+          Retry only a genuine EINTR; a zero return (EOF) must not loop on a
+          stale errno.
+        */
+        if ((count < 0) && (errno == EINTR))
+          {
+            count=0;
+            continue;
+          }
         count=0;
-        if (errno != EINTR)
-          break;
+        break;
       }
   }
   if (i < (ssize_t) length)
@@ -865,9 +895,17 @@ WizardExport WizardBooleanType WriteFileChunk(FileInfo *file_info,
     count=write(file_info->file,(unsigned char *) data+i,length-i);
     if (count <= 0)
       {
+        /*
+          Retry only a genuine EINTR; a zero return (EOF) must not loop on a
+          stale errno.
+        */
+        if ((count < 0) && (errno == EINTR))
+          {
+            count=0;
+            continue;
+          }
         count=0;
-        if (errno != EINTR)
-          break;
+        break;
       }
   }
   if (i < (ssize_t) length)

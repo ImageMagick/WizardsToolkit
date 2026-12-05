@@ -247,6 +247,12 @@ WizardExport TwofishInfo *DestroyTwofishInfo(TwofishInfo *twofish_info)
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,twofish_info != (TwofishInfo *) NULL);
   WizardAssert(CipherDomain,twofish_info->signature == WizardSignature);
+  /*
+    Wipe the key schedule (round subkeys, key-dependent S-boxes, whitening).
+  */
+  (void) ResetWizardMemory(twofish_info->k,0,sizeof(twofish_info->k));
+  (void) ResetWizardMemory(twofish_info->sbox,0,sizeof(twofish_info->sbox));
+  (void) ResetWizardMemory(twofish_info->w,0,sizeof(twofish_info->w));
   twofish_info->signature=(~WizardSignature);
   twofish_info=(TwofishInfo *) RelinquishWizardMemory(twofish_info);
   return(twofish_info);
@@ -314,21 +320,21 @@ WizardExport void EncipherTwofishBlock(TwofishInfo *twofish_info,
   delta=plaintext[12] ^ (plaintext[13] << 8) ^ (plaintext[14] << 16) ^
     (plaintext[15] << 24) ^ twofish_info->w[3];
   EncipherRound(alpha,beta,gamma,delta,0);
-  EncipherRound(gamma,delta,alpha,beta,1)
+  EncipherRound(gamma,delta,alpha,beta,1);
   EncipherRound(alpha,beta,gamma,delta,2);
-  EncipherRound(gamma,delta,alpha,beta,3)
+  EncipherRound(gamma,delta,alpha,beta,3);
   EncipherRound(alpha,beta,gamma,delta,4);
-  EncipherRound(gamma,delta,alpha,beta,5)
+  EncipherRound(gamma,delta,alpha,beta,5);
   EncipherRound(alpha,beta,gamma,delta,6);
-  EncipherRound(gamma,delta,alpha,beta,7)
+  EncipherRound(gamma,delta,alpha,beta,7);
   EncipherRound(alpha,beta,gamma,delta,8);
-  EncipherRound(gamma,delta,alpha,beta,9)
+  EncipherRound(gamma,delta,alpha,beta,9);
   EncipherRound(alpha,beta,gamma,delta,10);
-  EncipherRound(gamma,delta,alpha,beta,11)
+  EncipherRound(gamma,delta,alpha,beta,11);
   EncipherRound(alpha,beta,gamma,delta,12);
-  EncipherRound(gamma,delta,alpha,beta,13)
+  EncipherRound(gamma,delta,alpha,beta,13);
   EncipherRound(alpha,beta,gamma,delta,14);
-  EncipherRound(gamma,delta,alpha,beta,15)
+  EncipherRound(gamma,delta,alpha,beta,15);
   q=(unsigned char *) ciphertext;
   gamma^=twofish_info->w[4];
   Write32Bits(q,gamma);

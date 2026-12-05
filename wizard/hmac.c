@@ -176,12 +176,24 @@ WizardExport HMACInfo *DestroyHMACInfo(HMACInfo *hmac_info)
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   assert(hmac_info != (HMACInfo *) NULL);
   assert(hmac_info->signature == WizardSignature);
+  /*
+    The inner/outer pads are the key XOR ipad/opad: wipe them before release.
+  */
   if (hmac_info->final_nonce != (StringInfo *)  NULL)
-    hmac_info->final_nonce=DestroyStringInfo(hmac_info->final_nonce);
+    {
+      ResetStringInfo(hmac_info->final_nonce);
+      hmac_info->final_nonce=DestroyStringInfo(hmac_info->final_nonce);
+    }
   if (hmac_info->initial_nonce != (StringInfo *)  NULL)
-    hmac_info->initial_nonce=DestroyStringInfo(hmac_info->initial_nonce);
+    {
+      ResetStringInfo(hmac_info->initial_nonce);
+      hmac_info->initial_nonce=DestroyStringInfo(hmac_info->initial_nonce);
+    }
   if (hmac_info->digest != (StringInfo *) NULL)
-    hmac_info->digest=DestroyStringInfo(hmac_info->digest);
+    {
+      ResetStringInfo(hmac_info->digest);
+      hmac_info->digest=DestroyStringInfo(hmac_info->digest);
+    }
   if (hmac_info->hash_info != (HashInfo *) NULL)
     hmac_info->hash_info=DestroyHashInfo(hmac_info->hash_info);
   hmac_info->signature=(~WizardSignature);
@@ -320,7 +332,8 @@ WizardExport void InitializeHMAC(HMACInfo *hmac_info,const StringInfo *key)
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   assert(hmac_info != (HMACInfo *) NULL);
   assert(hmac_info->signature == WizardSignature);
-  (void) ResetStringInfo(hmac_info->initial_nonce);
+  assert(key != (const StringInfo *) NULL);
+  ResetStringInfo(hmac_info->initial_nonce);
   if (GetStringInfoLength(key) <= GetStringInfoLength(hmac_info->initial_nonce))
     SetStringInfo(hmac_info->initial_nonce,key);
   else

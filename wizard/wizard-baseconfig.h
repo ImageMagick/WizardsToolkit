@@ -101,7 +101,7 @@
 /* Define to 1 if you have the declaration of 'strlcpy', and to 0 if you
    don't. */
 #ifndef WIZARDSTOOLKIT_HAVE_DECL_STRLCPY
-#define WIZARDSTOOLKIT_HAVE_DECL_STRLCPY 0
+#define WIZARDSTOOLKIT_HAVE_DECL_STRLCPY 1
 #endif
 
 /* Define to 1 if you have the declaration of 'vsnprintf', and to 0 if you
@@ -234,7 +234,9 @@
 #endif
 
 /* Define to 1 if the system has the type 'locale_t'. */
-/* #undef HAVE_LOCALE_T */
+#ifndef WIZARDSTOOLKIT_HAVE_LOCALE_T
+#define WIZARDSTOOLKIT_HAVE_LOCALE_T 1
+#endif
 
 /* Define to 1 if you have the 'localtime_r' function. */
 #ifndef WIZARDSTOOLKIT_HAVE_LOCALTIME_R

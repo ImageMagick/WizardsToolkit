@@ -168,6 +168,7 @@ WizardExport ChachaInfo *DestroyChachaInfo(ChachaInfo *chacha_info)
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,chacha_info != (ChachaInfo *) NULL);
   WizardAssert(CipherDomain,chacha_info->signature == WizardSignature);
+  (void) ResetWizardMemory(chacha_info->key,0,sizeof(chacha_info->key));
   chacha_info->signature=(~WizardSignature);
   chacha_info=(ChachaInfo *) RelinquishWizardMemory(chacha_info);
   return(chacha_info);
@@ -399,6 +400,7 @@ WizardExport void SetChachaKey(ChachaInfo *chacha_info,const StringInfo *key)
   WizardAssert(CipherDomain,chacha_info != (ChachaInfo *) NULL);
   WizardAssert(CipherDomain,chacha_info->signature == WizardSignature);
   WizardAssert(CipherDomain,key != (StringInfo *) NULL);
+  (void) ResetWizardMemory(chacha_info->key,0,sizeof(chacha_info->key));
   datum=GetStringInfoDatum(key);
   if (GetStringInfoLength(key) >= 4)
     chacha_info->key[4]=PushChachaWord(datum+0);
@@ -468,6 +470,9 @@ WizardExport void SetChachaKey(ChachaInfo *chacha_info,const StringInfo *key)
 WizardExport void SetChachaNonce(ChachaInfo *chacha_info,
   const unsigned char *nonce,const unsigned char *counter)
 {
+  WizardAssert(CipherDomain,chacha_info != (ChachaInfo *) NULL);
+  WizardAssert(CipherDomain,chacha_info->signature == WizardSignature);
+  WizardAssert(CipherDomain,nonce != (const unsigned char *) NULL);
   chacha_info->key[12]=counter == (unsigned char *) NULL ? 0 :
     PushChachaWord(counter+0);
   chacha_info->key[13]=counter == (unsigned char *) NULL ? 0 :

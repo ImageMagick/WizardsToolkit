@@ -109,6 +109,7 @@ WizardExport CRC64Info *AcquireCRC64Info(void)
     ThrowWizardFatalError(HashDomain,MemoryError);
   crc_info->timestamp=time((time_t *) NULL);
   crc_info->signature=WizardSignature;
+  (void) InitializeCRC64(crc_info);  /* never leave the XOR table undefined */
   return(crc_info);
 }
 
@@ -403,6 +404,7 @@ WizardExport WizardBooleanType UpdateCRC64(CRC64Info *crc_info,
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   assert(crc_info != (CRC64Info *) NULL);
   assert(crc_info->signature == WizardSignature);
+  assert(message != (const StringInfo *) NULL);
   p=GetStringInfoDatum(message);
   for (i=0; i < GetStringInfoLength(message); i++)
   {

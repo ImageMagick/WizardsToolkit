@@ -40,10 +40,6 @@ extern "C" {
 
 #include <stdarg.h>
 
-#if defined(__cplusplus) || defined(c_plusplus)
-extern "C" {
-#endif
-
 #define PROT_READ  0x01
 #define PROT_WRITE  0x02
 #define MAP_SHARED  0x01
@@ -57,7 +53,11 @@ extern "C" {
 #define _SC_PHYS_PAGES 2
 #define _SC_OPEN_MAX 3
 #if !defined(SSIZE_MAX)
-#define SSIZE_MAX  0x7fffffffL
+# if defined(_WIN64)
+#  define SSIZE_MAX  0x7fffffffffffffffLL
+# else
+#  define SSIZE_MAX  0x7fffffffL
+# endif
 #endif
 
 /*
@@ -128,7 +128,7 @@ extern "C" {
 #endif
 #endif
 #if !defined(ftruncate)
-#  define ftruncate(file,length)  NTTruncateFile(file,length)
+#  define ftruncate(file,length)  NTFileTruncate(file,length)
 #endif
 #if !defined(getcwd)
 #  define getcwd  _getcwd
@@ -139,7 +139,7 @@ extern "C" {
 #if !defined(hypot)
 #  define hypot  _hypot
 #endif
-#if !defined(inline)
+#if !defined(inline) && !defined(__cplusplus)
 #  define inline __inline
 #endif
 #if !defined(isatty)
@@ -257,7 +257,7 @@ extern "C" {
 #  define telldir(directory)  NTTellDirectory(directory)
 #endif
 #if !defined(tempnam)
-#  define tempnam  _tempnam_s
+#  define tempnam  _tempnam
 #endif
 #if !defined(vfprintf_l)
 #define vfprintf_l  _vfprintf_l
@@ -347,7 +347,9 @@ struct timezone
     tz_dsttime;
 };
 
+#if !defined(locale_t)
 typedef _locale_t locale_t;
+#endif
 #endif
 
 typedef UINT
@@ -373,7 +375,9 @@ extern WizardExport const char
 #endif
 
 extern WizardExport char
-  **NTArgvToUTF8(const int argc,wchar_t **),
+  **NTArgvToUTF8(const int argc,wchar_t **);
+
+extern WizardExport unsigned char
   *NTRegistryKeyLookup(const char *);
 
 extern WizardExport DIR
@@ -393,6 +397,7 @@ extern WizardExport int
   NTCloseLibrary(void *),
   NTControlHandler(void),
   NTExitLibrary(void),
+  NTFileTruncate(int,off_t),
   NTInitializeLibrary(void),
   NTSetSearchPath(const char *),
   NTSyncMemory(void *,size_t,int),

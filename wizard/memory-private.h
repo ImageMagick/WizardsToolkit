@@ -46,7 +46,7 @@ static inline size_t OverAllocateMemory(const size_t length)
     extent;
 
   /*
-    Over allocate memory, typically used when concatentating strings.
+    Over allocate memory, typically used when concatenating strings.
   */
   extent=length;
   if (extent < 131072)

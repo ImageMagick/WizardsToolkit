@@ -97,7 +97,7 @@ WizardExport ZIPInfo *AcquireZIPInfo(const size_t level)
 
   zip_info=(ZIPInfo *) AcquireWizardMemory(sizeof(*zip_info));
   if (zip_info == (ZIPInfo *) NULL)
-    ThrowWizardFatalError(EntropyError,MemoryError);
+    ThrowWizardFatalError(EntropyDomain,MemoryError);
   (void) memset(zip_info,0,sizeof(*zip_info));
   zip_info->chaos=AcquireStringInfo(1);
   zip_info->level=level;
@@ -165,6 +165,7 @@ WizardExport ZIPInfo *DestroyZIPInfo(ZIPInfo *zip_info)
   WizardAssert(EntropyDomain,zip_info->signature == WizardSignature);
   if (zip_info->chaos != (StringInfo *) NULL)
     zip_info->chaos=DestroyStringInfo(zip_info->chaos);
+  zip_info->signature=(~WizardSignature);
   zip_info=(ZIPInfo *) RelinquishWizardMemory(zip_info);
   return(zip_info);
 }
@@ -223,6 +224,12 @@ WizardExport WizardBooleanType IncreaseZIP(ZIPInfo *zip_info,
   WizardAssert(EntropyDomain,zip_info != (ZIPInfo *) NULL);
   WizardAssert(EntropyDomain,zip_info->signature == WizardSignature);
   WizardAssert(EntropyDomain,message != (const StringInfo *) NULL);
+  if (GetStringInfoLength(message) > (size_t) (((uInt) ~0U)/2U))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+        "unable to increase entropy `%s'","message too large");
+      return(WizardFalse);
+    }
   (void) memset(&stream,0,sizeof(stream));
   stream.zalloc=AcquireZIPMemory;
   stream.zfree=RelinquishZIPMemory;
@@ -243,6 +250,7 @@ WizardExport WizardBooleanType IncreaseZIP(ZIPInfo *zip_info,
   status=deflate(&stream,Z_FINISH);
   if (status != Z_STREAM_END)
     {
+      (void) deflateEnd(&stream);
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
         "unable to increase entropy `%s'",strerror(errno));
       return(WizardFalse);
@@ -304,6 +312,13 @@ WizardExport WizardBooleanType RestoreZIP(ZIPInfo *zip_info,const size_t length,
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(EntropyDomain,zip_info->signature == WizardSignature);
   WizardAssert(EntropyDomain,message != (const StringInfo *) NULL);
+  if ((GetStringInfoLength(message) > (size_t) ((uInt) ~0U)) ||
+      (length > (size_t) ((uInt) ~0U)))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+        "unable to restore entropy `%s'","message too large");
+      return(WizardFalse);
+    }
   (void) memset(&stream,0,sizeof(stream));
   stream.zalloc=AcquireZIPMemory;
   stream.zfree=RelinquishZIPMemory;
@@ -323,6 +338,7 @@ WizardExport WizardBooleanType RestoreZIP(ZIPInfo *zip_info,const size_t length,
   status=inflate(&stream,Z_FINISH);
   if (status != Z_STREAM_END)
     {
+      (void) inflateEnd(&stream);
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
         "unable to restore entropy `%s'",strerror(errno));
       return(WizardFalse);

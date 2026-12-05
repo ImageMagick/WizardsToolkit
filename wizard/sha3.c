@@ -212,6 +212,8 @@ WizardExport SHA3Info *DestroySHA3Info(SHA3Info *sha_info)
   assert(sha_info->signature == WizardSignature);
   if (sha_info->digest != (StringInfo *) NULL)
     sha_info->digest=DestroyStringInfo(sha_info->digest);
+  (void) ResetWizardMemory(sha_info->state,0,sizeof(sha_info->state));
+  (void) ResetWizardMemory(sha_info->message,0,sizeof(sha_info->message));
   sha_info->signature=(~WizardSignature);
   sha_info=(SHA3Info *) RelinquishWizardMemory(sha_info);
   return(sha_info);
@@ -344,14 +346,15 @@ static inline void SHA3Permutation(const SHA3Info *sha_info,
   WizardSizeType
     words[SHA3PermutationSize/64];
 
-  if (sha_info->lsb_first != 0)
-    SHA3PermutationOnWords(sha_info,(WizardSizeType *) bytes);
-  else
-    {
-      ConvertBytesToWords(bytes,words);
-      SHA3PermutationOnWords(sha_info,words);
-      ConvertWordsToBytes(words,bytes);
-    }
+  /*
+    Always go through explicit little-endian word conversion: casting the
+    byte state to WizardSizeType * is an alignment and strict-aliasing
+    violation.
+  */
+  ConvertBytesToWords(bytes,words);
+  SHA3PermutationOnWords(sha_info,words);
+  ConvertWordsToBytes(words,bytes);
+  (void) ResetWizardMemory(words,0,sizeof(words));
 }
 
 static inline void SHA3PermutationAfterXor(const SHA3Info *sha_info,
@@ -491,14 +494,16 @@ WizardExport WizardBooleanType FinalizeSHA3(SHA3Info *sha_info)
   assert(sha_info != (SHA3Info *) NULL);
   assert(sha_info->signature == WizardSignature);
   clone_info=(*sha_info);
-  (void) memset(digest,0,sizeof(*digest));
+  (void) memset(digest,0,sizeof(digest));
   status=Squeeze(&clone_info,clone_info.length,digest);
+  (void) ResetWizardMemory(&clone_info,0,sizeof(clone_info));
   if (status == WizardFalse)
     return(WizardFalse);
   p=digest;
   q=GetStringInfoDatum(sha_info->digest);
   for (i=0; i < (ssize_t) sha_info->digestsize; i++)
     *q++=(*p++);
+  (void) ResetWizardMemory(digest,0,sizeof(digest));
   return(WizardTrue);
 }
 
@@ -799,7 +804,7 @@ static inline WizardBooleanType Absorb(SHA3Info *sha_info,
     if ((sha_info->bits_in_queue != 0) || (length < sha_info->rate) ||
         (i > (ssize_t) (length-sha_info->rate)))
       {
-        bits=(unsigned int) (length-i);
+        bits=(size_t) (length-i);
         if ((bits+sha_info->bits_in_queue) > sha_info->rate)
           bits=sha_info->rate-sha_info->bits_in_queue;
         byte=bits % 8;
@@ -887,8 +892,8 @@ static inline WizardBooleanType Absorb(SHA3Info *sha_info,
           {
             for (j=0; j < (ssize_t) blocks; j++)
             {
-              SHA3PermutationAfterXor(sha_info,sha_info->message,8*
-                sha_info->rate/64,sha_info->state);
+              SHA3PermutationAfterXor(sha_info,p,8*sha_info->rate/64,
+                sha_info->state);
               p+=sha_info->rate/8;
             }
             break;

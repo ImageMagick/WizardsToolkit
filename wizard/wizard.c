@@ -142,9 +142,9 @@ static SignalHandler *SetWizardSignalHandler(int signal_number,
 #endif
   previous_action.sa_handler=SIG_DFL;
   status=sigaction(signal_number,&action,&previous_action);
+  sigprocmask(SIG_UNBLOCK,&mask,NULL);
   if (status < 0)
     return(SIG_ERR);
-  sigprocmask(SIG_UNBLOCK,&mask,NULL);
   return(previous_action.sa_handler);
 #else
   return(signal(signal_number,handler));
@@ -153,6 +153,8 @@ static SignalHandler *SetWizardSignalHandler(int signal_number,
 
 static void WizardSignalHandler(int signal_number)
 {
+  if ((signal_number < 0) || (signal_number >= SIGMAX))
+    return;
   if (wizard_signal_in_progress != WizardFalse)
     (void) SetWizardSignalHandler(signal_number,signal_handlers[signal_number]);
   wizard_signal_in_progress=WizardTrue;

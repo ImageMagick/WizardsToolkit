@@ -115,7 +115,7 @@ WizardExport SHA2384Info *AcquireSHA2384Info(void)
 
   sha_info=(SHA2384Info *) AcquireWizardMemory(sizeof(*sha_info));
   if (sha_info == (SHA2384Info *) NULL)
-    ThrowWizardFatalError(HashError,MemoryError);
+    ThrowWizardFatalError(HashDomain,MemoryError);
   (void) memset(sha_info,0,sizeof(*sha_info));
   sha_info->digestsize=SHA2384Digestsize;
   sha_info->blocksize=SHA2384Blocksize;
@@ -124,7 +124,7 @@ WizardExport SHA2384Info *AcquireSHA2384Info(void)
   sha_info->accumulator=(WizardSizeType *) AcquireQuantumMemory(
     SHA2384Blocksize,sizeof(*sha_info->accumulator));
   if (sha_info->accumulator == (WizardSizeType *) NULL)
-    ThrowWizardFatalError(HashError,MemoryError);
+    ThrowWizardFatalError(HashDomain,MemoryError);
   lsb_first=1;
   sha_info->lsb_first=(int) (*(char *) &lsb_first) == 1 ? WizardTrue :
     WizardFalse;
@@ -162,10 +162,16 @@ WizardExport SHA2384Info *DestroySHA2384Info(SHA2384Info *sha_info)
   assert(sha_info != (SHA2384Info *) NULL);
   assert(sha_info->signature == WizardSignature);
   if (sha_info->accumulator != (WizardSizeType *) NULL)
+    (void) ResetWizardMemory(sha_info->accumulator,0,SHA2384Blocksize*
+      sizeof(*sha_info->accumulator));
+  if (sha_info->accumulator != (WizardSizeType *) NULL)
     sha_info->accumulator=(WizardSizeType *) RelinquishWizardMemory(
       sha_info->accumulator);
   if (sha_info->message != (StringInfo *) NULL)
-    sha_info->message=DestroyStringInfo(sha_info->message);
+    {
+      ResetStringInfo(sha_info->message);
+      sha_info->message=DestroyStringInfo(sha_info->message);
+    }
   if (sha_info->digest != (StringInfo *) NULL)
     sha_info->digest=DestroyStringInfo(sha_info->digest);
   sha_info->signature=(~WizardSignature);
@@ -570,29 +576,19 @@ static void TransformSHA2384(SHA2384Info *sha_info)
     T2,
     W[80];
 
+  /*
+    Load the block as big-endian words byte by byte: portable, alignment-safe
+    and free of strict-aliasing undefined behavior.
+  */
   p=GetStringInfoDatum(sha_info->message);
-  if (sha_info->lsb_first == WizardFalse)
-    for (i=0; i < 16; i++)
-    {
-      T=(*((WizardSizeType *) p));
-      p+=8;
-      W[i]=(T);
-    }
-  else
-    for (i=0; i < 16; i++)
-    {
-      T=(*((WizardSizeType *) p));
-      p+=8;
-      W[i]=(WizardSizeType)
-        (((T << 56) & WizardULLConstant(0xff00000000000000)) |
-         ((T << 40) & WizardULLConstant(0x00ff000000000000)) |
-         ((T << 24) & WizardULLConstant(0x0000ff0000000000)) |
-         ((T <<  8) & WizardULLConstant(0x000000ff00000000)) |
-         ((T >>  8) & WizardULLConstant(0x00000000ff000000)) |
-         ((T >> 24) & WizardULLConstant(0x0000000000ff0000)) |
-         ((T >> 40) & WizardULLConstant(0x000000000000ff00)) |
-         ((T >> 56) & WizardULLConstant(0x00000000000000ff)));
-    }
+  for (i=0; i < 16; i++)
+  {
+    W[i]=((WizardSizeType) p[0] << 56) | ((WizardSizeType) p[1] << 48) |
+      ((WizardSizeType) p[2] << 40) | ((WizardSizeType) p[3] << 32) |
+      ((WizardSizeType) p[4] << 24) | ((WizardSizeType) p[5] << 16) |
+      ((WizardSizeType) p[6] << 8) | (WizardSizeType) p[7];
+    p+=8;
+  }
   /*
     Copy accumulator to registers.
   */

@@ -37,7 +37,7 @@
 */
 
 /*
-  Inc.,de declarations.
+  Include declarations.
 */
 #include "wizard/studio.h"
 #include "wizard/client.h"
@@ -77,7 +77,7 @@ WizardExport const char *GetClientName(void)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  GetClientPath() returns the current client name.
+%  GetClientPath() returns the current client path.
 %
 %  The format of the GetClientPath method is:
 %
@@ -116,7 +116,7 @@ WizardExport const char *SetClientName(const char *name)
   static char
     client_name[WizardPathExtent] = "Wizard";
 
-  if ((name != (char *) NULL) && (*name != '\0'))
+  if ((name != (char *) NULL) && (*name != '\0') && (name != client_name))
     (void) CopyWizardString(client_name,name,WizardPathExtent);
   return(client_name);
 }
@@ -150,7 +150,7 @@ WizardExport const char *SetClientPath(const char *path)
   static char
     client_path[WizardPathExtent] = "";
 
-  if ((path != (char *) NULL) && (*path != '\0'))
+  if ((path != (char *) NULL) && (*path != '\0') && (path != client_path))
     (void) CopyWizardString(client_path,path,WizardPathExtent);
   return(client_path);
 }

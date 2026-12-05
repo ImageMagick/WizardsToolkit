@@ -662,7 +662,17 @@ WizardExport int NTFileTruncate(int file,off_t length)
 WizardExport WizardBooleanType NTGetExecutionPath(char *path,
   const size_t extent)
 {
-  GetModuleFileName(0,path,(DWORD) extent);
+  DWORD
+    length;
+
+  if ((path == (char *) NULL) || (extent == 0))
+    return(WizardFalse);
+  length=GetModuleFileName(0,path,(DWORD) extent);
+  if ((length == 0) || (length >= (DWORD) extent))
+    {
+      *path='\0';  /* failed or truncated (XP leaves it unterminated) */
+      return(WizardFalse);
+    }
   return(WizardTrue);
 }
 
@@ -1025,11 +1035,10 @@ WizardExport DIR *NTOpenDirectory(const char *path)
   if (length >= (WizardPathExtent-1))
     return((DIR *) NULL);
   entry=(DIR *) AcquireWizardMemory(sizeof(DIR));
-  if (entry != (DIR *) NULL)
-    {
-      entry->firsttime=TRUE;
-      entry->hSearch=FindFirstFile(file_specification,&entry->Win32FindData);
-    }
+  if (entry == (DIR *) NULL)
+    return((DIR *) NULL);
+  entry->firsttime=TRUE;
+  entry->hSearch=FindFirstFile(file_specification,&entry->Win32FindData);
   if (entry->hSearch == INVALID_HANDLE_VALUE)
     {
       length=ConcatenateWizardString(file_specification,"\\*.*",WizardPathExtent);
@@ -1254,7 +1263,8 @@ WizardExport unsigned char *NTRegistryKeyLookup(const char *subkey)
     Look-up sub key.
   */
   size=32;
-  value=(unsigned char *) AcquireQuantumMemory(size,sizeof(*value));
+  type=REG_NONE;
+  value=(unsigned char *) AcquireQuantumMemory(size+1,sizeof(*value));
   if (value == (unsigned char *) NULL)
     {
       RegCloseKey(registry_key);
@@ -1264,7 +1274,8 @@ WizardExport unsigned char *NTRegistryKeyLookup(const char *subkey)
   status=RegQueryValueExA(registry_key,subkey,0,&type,value,&size);
   if ((status == ERROR_MORE_DATA) && (type == REG_SZ))
     {
-      value=(unsigned char *) ResizeQuantumMemory(value,size,sizeof(*value));
+      value=(unsigned char *) ResizeQuantumMemory(value,size+1,
+        sizeof(*value));
       if (value == (BYTE *) NULL)
         {
           RegCloseKey(registry_key);
@@ -1275,6 +1286,8 @@ WizardExport unsigned char *NTRegistryKeyLookup(const char *subkey)
   RegCloseKey(registry_key);
   if ((type != REG_SZ) || (status != ERROR_SUCCESS))
     value=(unsigned char *) RelinquishWizardMemory(value);
+  else
+    value[size]='\0';  /* REG_SZ data is not guaranteed to be terminated */
   return((unsigned char *) value);
 }
 
@@ -1380,19 +1393,19 @@ WizardExport unsigned char *NTResourceToBlob(const char *id)
   else
     handle=GetModuleHandle(0);
   if (!handle)
-    return((char *) NULL);
+    return((unsigned char *) NULL);
   resource=FindResource(handle,id,"WizardsToolkit");
   if (!resource)
-    return((char *) NULL);
+    return((unsigned char *) NULL);
   global=LoadResource(handle,resource);
   if (!global)
-    return((char *) NULL);
+    return((unsigned char *) NULL);
   length=SizeofResource(handle,resource);
   value=(unsigned char *) LockResource(global);
   if (!value)
     {
       FreeResource(global);
-      return((char *) NULL);
+      return((unsigned char *) NULL);
     }
   blob=(unsigned char *) AcquireQuantumMemory(length+WizardPathExtent,
     sizeof(*blob));
@@ -1539,8 +1552,14 @@ WizardExport int NTSystemCommand(const char *command)
   DWORD
     child_status;
 
+  char
+    last;
+
   int
     status;
+
+  size_t
+    length;
 
   WizardBooleanType
     background_process;
@@ -1553,33 +1572,47 @@ WizardExport int NTSystemCommand(const char *command)
 
   if (command == (char *) NULL)
     return(-1);
+  /*
+    Index the local copy, never the caller's (possibly longer) string, and
+    refuse empty or truncated commands.
+  */
+  length=strlen(command);
+  if ((length == 0) || (length >= WizardPathExtent))
+    return(-1);
   GetStartupInfo(&startup_info);
   startup_info.dwFlags=STARTF_USESHOWWINDOW;
   startup_info.wShowWindow=SW_SHOWMINNOACTIVE;
   (void) CopyWizardString(local_command,command,WizardPathExtent);
-  background_process=command[strlen(command)-1] == '&';
-  if (background_process)
-    local_command[strlen(command)-1]='\0';
-  if (command[strlen(command)-1] == '|')
-     local_command[strlen(command)-1]='\0';
-   else
-     startup_info.wShowWindow=SW_SHOWDEFAULT;
+  last=local_command[length-1];
+  background_process=last == '&' ? WizardTrue : WizardFalse;
+  if ((last == '&') || (last == '|'))
+    local_command[length-1]='\0';
+  if (last != '|')
+    startup_info.wShowWindow=SW_SHOWDEFAULT;
   status=CreateProcess((LPCTSTR) NULL,local_command,
     (LPSECURITY_ATTRIBUTES) NULL,(LPSECURITY_ATTRIBUTES) NULL,(BOOL) FALSE,
     (DWORD) NORMAL_PRIORITY_CLASS,(LPVOID) NULL,(LPCSTR) NULL,&startup_info,
     &process_info);
   if (status == 0)
     return(-1);
-  if (background_process)
-    return(status == 0);
+  if (background_process != WizardFalse)
+    {
+      CloseHandle(process_info.hProcess);
+      CloseHandle(process_info.hThread);
+      return(0);
+    }
   status=WaitForSingleObject(process_info.hProcess,INFINITE);
   if (status != WAIT_OBJECT_0)
-    return (status);
+    {
+      CloseHandle(process_info.hProcess);
+      CloseHandle(process_info.hThread);
+      return(status);
+    }
   status=GetExitCodeProcess(process_info.hProcess,&child_status);
-  if (status == 0)
-    return(-1);
   CloseHandle(process_info.hProcess);
   CloseHandle(process_info.hThread);
+  if (status == 0)
+    return(-1);
   return((int) child_status);
 }
 

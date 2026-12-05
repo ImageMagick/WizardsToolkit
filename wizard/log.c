@@ -312,7 +312,7 @@ static LinkedListInfo *AcquireLogCache(const char *filename,
     status&=AppendValueToLinkedList(log_cache,log_info);
     if (status == WizardFalse)
       (void) ThrowWizardException(exception,GetWizardModule(),ResourceError,
-        "memory allocation failed `%s'",log_info->name);
+        "memory allocation failed `%s'",p->filename);
   }
   return(log_cache);
 }
@@ -959,7 +959,15 @@ static char *TranslateEvent(const LogEventType wizard_unused(type),
   exception=AcquireExceptionInfo();
   log_info=(LogInfo *) GetLogInfo("*",exception);
   exception=DestroyExceptionInfo(exception);
-  text=AcquireString(event);
+  /*
+    Size the buffer explicitly: the formatting below assumes extent bytes
+    are available, which AcquireString(event) does not guarantee.
+  */
+  extent=strlen(event)+WizardPathExtent;
+  text=(char *) AcquireQuantumMemory(extent+1,sizeof(*text));
+  if (text == (char *) NULL)
+    return((char *) NULL);
+  (void) CopyWizardString(text,event,extent);
   if (log_info == (LogInfo *) NULL)
     return(text);
   seconds=time((time_t *) NULL);
@@ -967,7 +975,6 @@ static char *TranslateEvent(const LogEventType wizard_unused(type),
   user_time=GetUserTime(log_info->timer);
   if (log_info->format == (char *) NULL)
     return(text);
-  extent=strlen(event)+WizardPathExtent;
   if (LocaleCompare(log_info->format,"xml") == 0)
     {
       char
@@ -976,7 +983,7 @@ static char *TranslateEvent(const LogEventType wizard_unused(type),
       /*
         Translate event in "XML" format.
       */
-      (void) FormatWizardTime(seconds,extent,timestamp);
+      (void) FormatWizardTime(seconds,sizeof(timestamp),timestamp);
       (void) FormatLocaleString(text,extent,
         "<entry>\n"
         "  <timestamp>%s</timestamp>\n"
@@ -1106,12 +1113,14 @@ static char *TranslateEvent(const LogEventType wizard_unused(type),
          const char
           *p;
 
-        for (p=module+strlen(module)-1; p > module; p--)
-          if (*p == *DirectorySeparator)
-            {
-              p++;
-              break;
-            }
+        p=module;
+        if (*module != '\0')
+          for (p=module+strlen(module)-1; p > module; p--)
+            if (*p == *DirectorySeparator)
+              {
+                p++;
+                break;
+              }
         q+=CopyWizardString(q,p,extent-(q-text));
         break;
       }
@@ -1221,34 +1230,34 @@ static char *TranslateFilename(const LogInfo *log_info)
     {
       case 'c':
       {
-        q+=CopyWizardString(q,GetClientName(),extent);
+        q+=CopyWizardString(q,GetClientName(),extent-(q-filename));
         break;
       }
       case 'g':
       {
         if (log_info->generations == 0)
           {
-            (void) CopyWizardString(q,"0",extent);
+            (void) CopyWizardString(q,"0",extent-(q-filename));
             q++;
             break;
           }
-        q+=FormatLocaleString(q,extent,"%.17g",(double) (log_info->generation %
-          log_info->generations));
+        q+=FormatLocaleString(q,extent-(q-filename),"%.17g",(double)
+          (log_info->generation % log_info->generations));
         break;
       }
       case 'n':
       {
-        q+=CopyWizardString(q,GetLogName(),extent);
+        q+=CopyWizardString(q,GetLogName(),extent-(q-filename));
         break;
       }
       case 'p':
       {
-        q+=FormatLocaleString(q,extent,"%.17g",(double) getpid());
+        q+=FormatLocaleString(q,extent-(q-filename),"%.17g",(double) getpid());
         break;
       }
       case 'v':
       {
-        q+=CopyWizardString(q,WizardLibVersionText,extent);
+        q+=CopyWizardString(q,WizardLibVersionText,extent-(q-filename));
         break;
       }
       case '%':
@@ -1344,7 +1353,13 @@ WizardBooleanType LogWizardEventList(const LogEventType type,const char *module,
       file_info.st_size=0;
       if (log_info->file != (FILE *) NULL)
         (void) fstat(fileno(log_info->file),&file_info);
-      if (file_info.st_size > (WizardOffsetType) (1024*1024*log_info->limit))
+      /*
+        A limit of 0 or "unlimited" never rotates; the old unguarded product
+        overflowed for "unlimited" and then wrote to a NULL file.
+      */
+      if ((log_info->file != (FILE *) NULL) && (log_info->limit != 0) &&
+          (log_info->limit < (size_t) (((size_t) ~0UL)/(1024*1024*2))) &&
+          (file_info.st_size > (WizardOffsetType) (1024*1024*log_info->limit)))
         {
           (void) fprintf(log_info->file,"</log>\n");
           (void) fclose(log_info->file);
@@ -1358,6 +1373,7 @@ WizardBooleanType LogWizardEventList(const LogEventType type,const char *module,
           filename=TranslateFilename(log_info);
           if (filename == (char *) NULL)
             {
+              text=(char *) RelinquishWizardMemory(text);
               (void) ContinueTimer(log_info->timer);
               UnlockSemaphoreInfo(log_info->event_semaphore);
               return(WizardFalse);
@@ -1367,6 +1383,8 @@ WizardBooleanType LogWizardEventList(const LogEventType type,const char *module,
           filename=(char  *) RelinquishWizardMemory(filename);
           if (log_info->file == (FILE *) NULL)
             {
+              text=(char *) RelinquishWizardMemory(text);
+              (void) ContinueTimer(log_info->timer);
               UnlockSemaphoreInfo(log_info->event_semaphore);
               return(WizardFalse);
             }
@@ -1803,7 +1821,10 @@ WizardExport LogEventType SetLogEventMask(const char *events)
   LockSemaphoreInfo(log_semaphore);
   log_info=(LogInfo *) GetValueFromLinkedList(log_cache,0);
   if (log_info == (LogInfo *) NULL)
-    return(NoEvents);
+    {
+      UnlockSemaphoreInfo(log_semaphore);  /* never return holding the lock */
+      return(NoEvents);
+    }
   log_info->event_mask=(LogEventType) option;
   if (option == -1)
     log_info->event_mask=UndefinedEvents;

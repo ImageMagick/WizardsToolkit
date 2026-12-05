@@ -255,7 +255,15 @@ static inline int stat_utf8(const char *path,struct stat *attributes)
    if (path_wide == (WCHAR *) NULL)
      return(-1);
    count=MultiByteToWideChar(CP_UTF8,0,path,-1,path_wide,count);
+   /*
+     Use the wide stat that matches the struct nt-base.h selected for "stat"
+     (_stati64 or _stat); _wstat64 fills a differently sized struct.
+   */
+#if defined(wstat)
+   status=wstat(path_wide,attributes);
+#else
    status=_wstat64(path_wide,attributes);
+#endif
    path_wide=(WCHAR *) RelinquishWizardMemory(path_wide);
    return(status);
 #endif

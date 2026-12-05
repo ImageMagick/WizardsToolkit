@@ -293,7 +293,10 @@ WizardExport HashInfo *DestroyHashInfo(HashInfo *hash_info)
         ThrowWizardFatalError(HashDomain,EnumerateError);
     }
   if (hash_info->digest != (StringInfo *) NULL)
-    hash_info->digest=DestroyStringInfo(hash_info->digest);
+    {
+      ResetStringInfo(hash_info->digest);
+      hash_info->digest=DestroyStringInfo(hash_info->digest);
+    }
   hash_info->signature=(~WizardSignature);
   hash_info=(HashInfo *) RelinquishWizardMemory(hash_info);
   return(hash_info);
@@ -721,16 +724,28 @@ WizardExport char *GetHashHexDigest(const HashInfo *hash_info)
    ssize_t
     i;
 
+  size_t
+    digestsize;
+
+  static const char
+    hex[] = "0123456789abcdef";
+
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(HashDomain,hash_info != (HashInfo *) NULL);
   WizardAssert(HashDomain,hash_info->signature == WizardSignature);
-  digest=(char *) AcquireQuantumMemory(2UL*GetHashDigestsize(hash_info)+1UL,
-    sizeof(*digest));
+  digestsize=GetHashDigestsize(hash_info);
+  if (digestsize > GetStringInfoLength(hash_info->digest))
+    digestsize=GetStringInfoLength(hash_info->digest);
+  digest=(char *) AcquireQuantumMemory(2UL*digestsize+1UL,sizeof(*digest));
   if (digest == (char *) NULL)
     ThrowWizardFatalError(HashDomain,MemoryError);
   p=GetStringInfoDatum(hash_info->digest);
-  for (i=0; i < (ssize_t) GetHashDigestsize(hash_info); i++)
-    (void) FormatLocaleString(digest+2*i,WizardPathExtent,"%02x",*p++);
+  for (i=0; i < (ssize_t) digestsize; i++)
+  {
+    digest[2*i]=hex[(*p >> 4) & 0x0f];
+    digest[2*i+1]=hex[*p & 0x0f];
+    p++;
+  }
   digest[2*i]='\0';
   return(digest);
 }

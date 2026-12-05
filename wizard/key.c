@@ -28,7 +28,7 @@
 %  Unless required by applicable law or agreed to in writing, software        %
 %  distributed under the License is distributed on an "AS IS" BASIS,          %
 %  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.   %
-%  Wizard the License for the specific language governing permissions and        %
+%  See the License for the specific language governing permissions and        %
 %  limitations under the License.                                             %
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -254,24 +254,42 @@ WizardExport StringInfo *GenerateSessionKey(KeyInfo *key_info)
 */
 WizardExport StringInfo *GetKeyInfo(KeyInfo *key_info,const StringInfo *id)
 {
+  size_t
+    nonce_length;
+
   StringInfo
     *key,
+    *nonce,
+    *record,
     *session_key;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,key_info != (KeyInfo *) NULL);
+  WizardAssert(CipherDomain,key_info->signature == WizardSignature);
   WizardAssert(CipherDomain,id != (const StringInfo *) NULL);
   session_key=(StringInfo *) GetValueFromSplayTree(key_info->key_map,
     key_info->id);
   if (session_key == (StringInfo *) NULL)
     ThrowWizardFatalError(KeymapDomain,KeyError);
-  key=(StringInfo *) GetValueFromSplayTree(key_info->key_map,id);
-  if (key == (StringInfo *) NULL)
+  record=(StringInfo *) GetValueFromSplayTree(key_info->key_map,id);
+  if (record == (StringInfo *) NULL)
     ThrowWizardFatalError(KeymapDomain,KeyError);
+  /*
+    Each record is a per-key nonce followed by the enciphered key.
+  */
+  nonce_length=GetStringInfoLength(key_info->nonce);
+  if (GetStringInfoLength(record) <= nonce_length)
+    ThrowWizardFatalError(KeymapDomain,KeyError);
+  nonce=AcquireStringInfo(nonce_length);
+  (void) memcpy(GetStringInfoDatum(nonce),GetStringInfoDatum(record),
+    nonce_length);
+  key=AcquireStringInfo(GetStringInfoLength(record)-nonce_length);
+  (void) memcpy(GetStringInfoDatum(key),GetStringInfoDatum(record)+
+    nonce_length,GetStringInfoLength(key));
   SetCipherKey(key_info->cipher_info,session_key);
-  SetCipherNonce(key_info->cipher_info,key_info->nonce);
-  key=CloneStringInfo(key);
+  SetCipherNonce(key_info->cipher_info,nonce);
   (void) DecipherCipher(key_info->cipher_info,key);
+  nonce=DestroyStringInfo(nonce);
   return(key);
 }
 
@@ -308,22 +326,43 @@ WizardExport WizardBooleanType SetKeyInfo(KeyInfo *key_info,const StringInfo *id
   WizardBooleanType
     status;
 
+  size_t
+    nonce_length;
+
   StringInfo
     *cipherkey,
+    *nonce,
+    *record,
     *session_key;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(CipherDomain,key_info != (KeyInfo *) NULL);
+  WizardAssert(CipherDomain,key_info->signature == WizardSignature);
   WizardAssert(CipherDomain,id != (const StringInfo *) NULL);
   WizardAssert(CipherDomain,key != (const StringInfo *) NULL);
   session_key=(StringInfo *) GetValueFromSplayTree(key_info->key_map,
     key_info->id);
   if (session_key == (StringInfo *) NULL)
     ThrowWizardFatalError(KeymapDomain,KeyError);
+  /*
+    CTR mode must never reuse a nonce under the same key: generate a fresh
+    nonce for every key and store it in front of the ciphertext.
+  */
+  nonce=GenerateCipherNonce(key_info->cipher_info);
+  nonce_length=GetStringInfoLength(nonce);
+  if (nonce_length != GetStringInfoLength(key_info->nonce))
+    ThrowWizardFatalError(KeymapDomain,KeyError);
   SetCipherKey(key_info->cipher_info,session_key);
-  SetCipherNonce(key_info->cipher_info,key_info->nonce);
+  SetCipherNonce(key_info->cipher_info,nonce);
   cipherkey=CloneStringInfo(key);
   (void) EncipherCipher(key_info->cipher_info,cipherkey);
-  status=AddValueToSplayTree(key_info->key_map,CloneStringInfo(id),cipherkey);
+  record=AcquireStringInfo(nonce_length+GetStringInfoLength(cipherkey));
+  (void) memcpy(GetStringInfoDatum(record),GetStringInfoDatum(nonce),
+    nonce_length);
+  (void) memcpy(GetStringInfoDatum(record)+nonce_length,
+    GetStringInfoDatum(cipherkey),GetStringInfoLength(cipherkey));
+  cipherkey=DestroyStringInfo(cipherkey);
+  nonce=DestroyStringInfo(nonce);
+  status=AddValueToSplayTree(key_info->key_map,CloneStringInfo(id),record);
   return(status);
 }
