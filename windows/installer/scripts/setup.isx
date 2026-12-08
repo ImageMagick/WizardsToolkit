@@ -5,7 +5,7 @@
 ;  You may not use this file except in compliance with the License.  You may
 ;  obtain a copy of the License at
 ;
-;    http://www.wizards-toolkit.org/script/license.php
+;    http://www.wizards.imagemagick.org/script/license.php
 ;
 ;  Unless required by applicable law or agreed to in writing, software
 ;  distributed under the License is distributed on an "AS IS" BASIS,
@@ -21,9 +21,9 @@ AppVerName={#WizardPackageName} {#WizardPackageVersion}{#WizardPackageVersionAdd
 AppVersion={#WizardPackageVersion}
 AppCopyright=Copyright (C) 1999-2014 ImageMagick Studio LLC
 AppPublisher=ImageMagick Studio LLC
-AppPublisherURL=http://www.wizards-toolkit.org/
-AppSupportURL=http://www.wizards-toolkit.org/
-AppUpdatesURL=http://www.wizards-toolkit.org/script/download.php
+AppPublisherURL=http://www.wizards.imagemagick.org/
+AppSupportURL=http://www.wizards.imagemagick.org/
+AppUpdatesURL=http://www.wizards.imagemagick.org/script/download.php
 ; Default install is similiar to "C:\Program Files\Wizard's Toolkit-1.0.5":
 DefaultDirName={pf}\{#WizardPackageName}-{#WizardPackageVersion}
 DefaultGroupName={#WizardPackageName} {#WizardPackageVersion}

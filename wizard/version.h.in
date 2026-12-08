@@ -5,7 +5,7 @@
   You may not use this file except in compliance with the License.
   obtain a copy of the License at
 
-    https://urban-warrior.org/WizardsToolkit/script/license.php
+    https://wizard.imagemagick.org/script/license.php
 
   Unless required by applicable law or agreed to in writing, software
   distributed under the License is distributed on an "AS IS" BASIS,
@@ -35,7 +35,7 @@ extern "C" {
 #define WizardLibMinInterface  @WIZARD_LIBRARY_CURRENT_MIN@
 #define WizardReleaseDate  "@PACKAGE_RELEASE_DATE@"
 #define WizardChangeDate   "@PACKAGE_CHANGE_DATE@"
-#define WizardAuthoritativeURL  "https://urban-warrior.org/WizardsToolkit"
+#define WizardAuthoritativeURL  "https://wizard.imagemagick.org/"
 #define WizardVersion WizardPackageName " " WizardLibVersionText \
   WizardLibAddendum " " WizardReleaseDate " " WizardAuthoritativeURL
 

@@ -601,7 +601,7 @@ PACKAGE_TARNAME='WizardsToolkit'
 PACKAGE_VERSION='1.0.10-0'
 PACKAGE_STRING='WizardsToolkit 1.0.10-0'
 PACKAGE_BUGREPORT='https://github.com/ImageMagick/WizardsToolkit/issues'
-PACKAGE_URL='https://urban-warrior.org/WizardsToolkit'
+PACKAGE_URL='https://wizard.imagemagick.org'
 
 ac_unique_file="wizard/WizardsToolkit.h"
 ac_config_libobj_dir=wizard
@@ -1717,7 +1717,7 @@ Use these variables to override the choices made by 'configure' or to help
 it to find libraries and programs with nonstandard names/locations.
 
 Report bugs to <https://github.com/ImageMagick/WizardsToolkit/issues>.
-WizardsToolkit home page: <https://urban-warrior.org/WizardsToolkit>.
+WizardsToolkit home page: <https://wizard.imagemagick.org>.
 _ACEOF
 ac_status=$?
 fi
@@ -31177,7 +31177,7 @@ Configuration commands:
 $config_commands
 
 Report bugs to <https://github.com/ImageMagick/WizardsToolkit/issues>.
-WizardsToolkit home page: <https://urban-warrior.org/WizardsToolkit>."
+WizardsToolkit home page: <https://wizard.imagemagick.org>."
 
 _ACEOF
 ac_cs_config=`printf '%s\n' "$ac_configure_args" | sed "$ac_safe_unquote"`

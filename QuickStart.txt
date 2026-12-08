@@ -3,14 +3,14 @@ built by ImageMagick Studio LLC, and found in the Wizard's Toolkit
 'binaries' subdirectory of Wizard's Toolkit ftp sites.  Those who
 want to build the Wizard's Toolkit from source code should refer
 to the file README.md in the Wizard's Toolkit source package or
-https://urban-warrior.org/WizardsToolkit/WizardsToolkit/script/install-source.php
+https://wizard.imagemagick.org/script/install-source.php
 on the web.
 
 Unix/Linux/Darwin/Cygwin/MinGW Install:
 
   Download the appropriate binary from
 
-     https://download.imagemagick.org/WizardsToolkit/download/binaries
+     https://download.imagemagick.org/binaries
 
   Create (or choose) a directory to install the package into and change to that
   directory, for example:
@@ -69,7 +69,7 @@ XP, Win2K, WinME, NT, Win98, Win95 Install:
 
   Download
 
-      https://download.imagemagick.org/WizardsToolkit/download/binaries/WizardsToolkit-1.0.9-windows-dll.exe
+      https://download.wizard.imagemagick.org/download/binaries/WizardsToolkit-1.0.9-windows-dll.exe
 
   and execute it (or "open" it from your browser) to start the installation
   program.
