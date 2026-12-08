@@ -135,6 +135,12 @@ WizardExport ContentInfo *DestroyContentInfo(ContentInfo *content_info)
     content_info->passphrase=DestroyString(content_info->passphrase);
   if (content_info->id != (char *) NULL)
     content_info->id=DestroyString(content_info->id);
+  if (content_info->encapsulation != (char *) NULL)
+    content_info->encapsulation=DestroyString(content_info->encapsulation);
+  if (content_info->public_key != (char *) NULL)
+    content_info->public_key=DestroyString(content_info->public_key);
+  if (content_info->digest != (StringInfo *) NULL)
+    content_info->digest=DestroyStringInfo(content_info->digest);
   if (content_info->keyring != (char *) NULL)
     content_info->keyring=DestroyString(content_info->keyring);
   if (content_info->authenticate_info != (AuthenticateInfo *) NULL)
@@ -159,6 +165,180 @@ WizardExport ContentInfo *DestroyContentInfo(ContentInfo *content_info)
   return(content_info);
 }
 
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   A c q u i r e C h u n k N o n c e                                         %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  AcquireChunkNonce() returns the nonce for a content chunk: the content
+%  nonce plus chunk*2^32, as a big-endian integer.  Chunks therefore never
+%  share CTR counter blocks (a chunk uses fewer than 2^32 blocks because chunks
+%  are at most MaxCipherChunksize bytes) and never share CBC, CFB, or OFB
+%  initialization vectors.
+%
+%  The format of the AcquireChunkNonce method is:
+%
+%      StringInfo *AcquireChunkNonce(const StringInfo *nonce,
+%        const size_t chunk)
+%
+%  A description of each parameter follows:
+%
+%    o nonce: The content nonce.
+%
+%    o chunk: The chunk number, starting at 0.
+%
+*/
+WizardExport StringInfo *AcquireChunkNonce(const StringInfo *nonce,
+  const size_t chunk)
+{
+  ssize_t
+    i;
+
+  StringInfo
+    *chunk_nonce;
+
+  unsigned char
+    *p;
+
+  WizardSizeType
+    carry;
+
+  chunk_nonce=CloneStringInfo(nonce);
+  p=GetStringInfoDatum(chunk_nonce);
+  i=(ssize_t) GetStringInfoLength(chunk_nonce)-5;  /* skip the low 32 bits */
+  carry=(WizardSizeType) chunk;
+  for ( ; (i >= 0) && (carry != 0); i--)
+  {
+    carry+=p[i];
+    p[i]=(unsigned char) (carry & 0xff);
+    carry>>=8;
+  }
+  return(chunk_nonce);
+}
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   C h u n k D i g e s t s E q u a l                                         %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ChunkDigestsEqual() compares two digests in constant time, so that a failed
+%  integrity check does not reveal how many leading bytes matched.
+%
+%  The format of the ChunkDigestsEqual method is:
+%
+%      WizardBooleanType ChunkDigestsEqual(const StringInfo *alpha,
+%        const StringInfo *beta)
+%
+*/
+WizardExport WizardBooleanType ChunkDigestsEqual(const StringInfo *alpha,
+  const StringInfo *beta)
+{
+  const unsigned char
+    *p,
+    *q;
+
+  size_t
+    i;
+
+  unsigned char
+    difference;
+
+  if (GetStringInfoLength(alpha) != GetStringInfoLength(beta))
+    return(WizardFalse);
+  p=GetStringInfoDatum(alpha);
+  q=GetStringInfoDatum(beta);
+  difference=0;
+  for (i=0; i < GetStringInfoLength(alpha); i++)
+    difference|=p[i] ^ q[i];
+  return(difference == 0 ? WizardTrue : WizardFalse);
+}
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   C o n s t r u c t C h u n k H M A C                                       %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  ConstructChunkHMAC() computes the integrity check of a content chunk:
+%
+%    HMAC(key, SHA-256(properties) || [chunk]_64 || final || plaintext)
+%
+%  Binding the cipher properties, the chunk number, and the final-chunk flag
+%  into every check detects altered properties and reordered, duplicated, or
+%  truncated chunks.
+%
+%  The format of the ConstructChunkHMAC method is:
+%
+%      void ConstructChunkHMAC(HMACInfo *hmac_info,const StringInfo *key,
+%        const StringInfo *digest,const size_t chunk,
+%        const WizardBooleanType final,const StringInfo *plaintext)
+%
+%  A description of each parameter follows:
+%
+%    o hmac_info: The HMAC info.
+%
+%    o key: The content key.
+%
+%    o digest: The SHA-256 digest of the cipher properties.
+%
+%    o chunk: The chunk number, starting at 0.
+%
+%    o final: WizardTrue for the last chunk of the content.
+%
+%    o plaintext: The chunk plaintext.
+%
+*/
+WizardExport void ConstructChunkHMAC(HMACInfo *hmac_info,const StringInfo *key,
+  const StringInfo *digest,const size_t chunk,const WizardBooleanType final,
+  const StringInfo *plaintext)
+{
+  ssize_t
+    i;
+
+  StringInfo
+    *header;
+
+  unsigned char
+    *p;
+
+  WizardSizeType
+    value;
+
+  header=AcquireStringInfo(GetStringInfoLength(digest)+9);
+  p=GetStringInfoDatum(header);
+  (void) memcpy(p,GetStringInfoDatum(digest),GetStringInfoLength(digest));
+  p+=GetStringInfoLength(digest);
+  value=(WizardSizeType) chunk;
+  for (i=7; i >= 0; i--)
+  {
+    p[i]=(unsigned char) (value & 0xff);
+    value>>=8;
+  }
+  p[8]=(unsigned char) (final != WizardFalse ? 1 : 0);
+  InitializeHMAC(hmac_info,key);
+  UpdateHMAC(hmac_info,header);
+  UpdateHMAC(hmac_info,plaintext);
+  FinalizeHMAC(hmac_info);
+  header=DestroyStringInfo(header);
+}
+
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %                                                                             %
@@ -363,12 +543,17 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
         "authentication error: `%s'",GetBlobFilename(cipher_blob));
       return(WizardFalse);
     }
+  if (content_info->digest != (StringInfo *) NULL)
+    content_info->digest=DestroyStringInfo(content_info->digest);
+  content_info->digest=CloneStringInfo(GetHashDigest(hash_info));
   hash_info=DestroyHashInfo(hash_info);
   target_digest=DestroyString(target_digest);
   digest=DestroyString(digest);
   /*
-    Parse content XML.
+    Parse content XML; a missing protocol element means protocol 1.0.
   */
+  content_info->protocol_major=1;
+  content_info->protocol_minor=0;
   rdf=NewXMLTree((const char *) GetStringInfoDatum(properties),exception);
   properties=DestroyStringInfo(properties);
   if (rdf == (XMLTreeInfo *) NULL)
@@ -389,7 +574,10 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
     tag=GetXMLTreeTag(node);
     content=GetXMLTreeContent(node);
     if (strncmp(tag,"cipher:",7) != 0)
-      continue;
+      {
+        node=GetXMLTreeSibling(node);
+        continue;
+      }
     tag+=7;
     switch (*tag)
     {
@@ -414,7 +602,11 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
       {
         if (strcmp(tag,"chunksize") == 0)
           {
-            content_info->chunksize=(unsigned int) StringToUnsignedLong(content);
+            content_info->chunksize=(size_t) StringToUnsignedLong(content);
+            if ((content_info->chunksize == 0) ||
+                (content_info->chunksize > MaxCipherChunksize))
+              (void) ThrowWizardException(exception,GetWizardModule(),
+                CipherError,"invalid chunk size: `%s'",content);
             break;
           }
         if (strcmp(tag,"create-date") == 0)
@@ -428,6 +620,14 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
       }
       case 'e':
       {
+        if (strcmp(tag,"encapsulation") == 0)
+          {
+            if (content_info->encapsulation != (char *) NULL)
+              content_info->encapsulation=DestroyString(
+                content_info->encapsulation);
+            content_info->encapsulation=ConstantString(content);
+            break;
+          }
         if (strcmp(tag,"entropy") == 0)
           {
             type=ParseWizardOption(WizardEntropyOptions,WizardFalse,content);
@@ -565,6 +765,23 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
           }
         break;
       }
+      case 'p':
+      {
+        if (strcmp(tag,"protocol") == 0)
+          {
+            unsigned int
+              major,
+              minor;
+
+            if (sscanf(content,"%u.%u",&major,&minor) == 2)
+              {
+                content_info->protocol_major=major;
+                content_info->protocol_minor=minor;
+              }
+            break;
+          }
+        break;
+      }
       case 'v':
       {
         if (strcmp(tag,"version") == 0)
@@ -582,6 +799,18 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
     node=GetXMLTreeSibling(node);
   }
   rdf=DestroyXMLTree(rdf);
+  if ((content_info->protocol_major != CipherProtocolMajor) ||
+      (content_info->protocol_minor != CipherProtocolMinor))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),
+        CipherError,"unsupported cipher protocol %u.%u (expecting "
+        "%u.%u): `%s'",content_info->protocol_major,
+        content_info->protocol_minor,CipherProtocolMajor,CipherProtocolMinor,
+        GetBlobFilename(cipher_blob));
+      return(WizardFalse);
+    }
+  if (GetExceptionSeverity(exception) >= ErrorException)
+    return(WizardFalse);
   /*
     Consume trailer (i.e. <?cipherpacket?>).
   */
@@ -647,6 +876,9 @@ WizardExport WizardBooleanType PrintCipherProperties(
     content_info->key_hash));
   (void) fprintf(file,"    length: %.17g\n",(double) content_info->key_length);
   (void) fprintf(file,"    id: %s\n",content_info->id);
+  if (content_info->encapsulation != (char *) NULL)
+    (void) fprintf(file,"    encapsulation: ML-KEM-1024 (%.17g bytes)\n",
+      (double) (strlen(content_info->encapsulation)/2));
   (void) fprintf(file,"  Entropy Generator:\n");
   (void) fprintf(file,"    type: %s\n",WizardOptionToMnemonic(
     WizardEntropyOptions,content_info->entropy));

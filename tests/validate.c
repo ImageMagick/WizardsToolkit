@@ -346,124 +346,79 @@ static WizardBooleanType TestChacha(void)
   CipherInfo
     *cipher_info;
 
-   ssize_t
+  CipherMode
+    modes[3] = { CTRMode, CFBMode, OFBMode };
+
+  ssize_t
     i;
 
   StringInfo
-    *ciphertext,
     *key,
+    *nonce,
     *plaintext,
-    *results;
+    *results,
+    *text;
 
   WizardBooleanType
     clone,
     pass;
 
-  (void) PrintValidateString(stdout,"testing Chacha encipher:\n");
+  (void) PrintValidateString(stdout,"testing Chacha:\n");
   pass=WizardTrue;
-  cipher_info=AcquireCipherInfo(ChachaCipher,CBCMode);
-  for (i=0; i < ChachaEncipherTestVectors; i++)
-  {
-    (void) PrintValidateString(stdout,"  test %.17g (%.17g bit key) ",
-      (double) i+1,(double) (8*chacha_encipher_test_vector[i].key_length));
-    key=AcquireStringInfo(chacha_encipher_test_vector[i].key_length);
-    SetStringInfoDatum(key,chacha_encipher_test_vector[i].key);
-    SetCipherKey(cipher_info,key);
-    ResetCipherNonce(cipher_info);
-    plaintext=AcquireStringInfo(chacha_encipher_test_vector[i].length);
-    SetStringInfoDatum(plaintext,chacha_encipher_test_vector[i].plaintext);
-    ciphertext=EncipherCipher(cipher_info,plaintext);
-    results=AcquireStringInfo(chacha_encipher_test_vector[i].result_length);
-    SetStringInfoDatum(results,chacha_encipher_test_vector[i].result);
-    clone=CompareStringInfo(ciphertext,results) == 0 ? WizardTrue : WizardFalse;
-    (void) PrintValidateString(stdout,"%s.\n",clone != WizardFalse ? "pass" :
-      "fail");
-    if (clone == WizardFalse)
-      pass=WizardFalse;
-    results=DestroyStringInfo(results);
-    key=DestroyStringInfo(key);
-    plaintext=DestroyStringInfo(plaintext);
-  }
-  cipher_info=DestroyCipherInfo(cipher_info);
-  (void) PrintValidateString(stdout,"testing Chacha decipher:\n");
-  cipher_info=AcquireCipherInfo(ChachaCipher,CBCMode);
-  for (i=0; i < ChachaDecipherTestVectors; i++)
-  {
-    (void) PrintValidateString(stdout,"  test %.17g (%.17g bit key) ",(double)
-      i+1,(double) (8*chacha_decipher_test_vector[i].key_length));
-    key=AcquireStringInfo(chacha_decipher_test_vector[i].key_length);
-    SetStringInfoDatum(key,chacha_decipher_test_vector[i].key);
-    SetCipherKey(cipher_info,key);
-    ResetCipherNonce(cipher_info);
-    ciphertext=AcquireStringInfo(chacha_decipher_test_vector[i].length);
-    SetStringInfoDatum(ciphertext,chacha_decipher_test_vector[i].plaintext);
-    plaintext=DecipherCipher(cipher_info,ciphertext);
-    results=AcquireStringInfo(chacha_decipher_test_vector[i].length);
-    SetStringInfoDatum(results,chacha_decipher_test_vector[i].result);
-    clone=CompareStringInfo(plaintext,results) == 0 ? WizardTrue : WizardFalse;
-    (void) PrintValidateString(stdout,"%s.\n",clone != WizardFalse ? "pass" :
-      "fail");
-    if (clone == WizardFalse)
-      pass=WizardFalse;
-    results=DestroyStringInfo(results);
-    key=DestroyStringInfo(key);
-    ciphertext=DestroyStringInfo(ciphertext);
-  }
-  cipher_info=DestroyCipherInfo(cipher_info);
+  key=AcquireStringInfo(32);
+  SetStringInfoDatum(key,chacha_key);
+  nonce=AcquireStringInfo(64);
+  ResetStringInfo(nonce);
+  (void) memcpy(GetStringInfoDatum(nonce)+48,chacha_counter,16);
   /*
-    Validate non-blocksize lengths.
+    RFC 8439 block function.
   */
-  (void) PrintValidateString(stdout,"testing Chacha non-blocksize "
-    "encipher/decipher:\n");
-  cipher_info=AcquireCipherInfo(ChachaCipher,CBCMode);
-  key=StringToStringInfo(CipherKey);
-  SetCipherKey(cipher_info,key);
-  ResetCipherNonce(cipher_info);
-  key=DestroyStringInfo(key);
-  plaintext=StringToStringInfo(CipherPlaintext);
   (void) PrintValidateString(stdout,"  test 0 ");
-  ciphertext=EncipherCipher(cipher_info,plaintext);
-  key=StringToStringInfo(CipherKey);
+  cipher_info=AcquireCipherInfo(ChachaCipher,CTRMode);
   SetCipherKey(cipher_info,key);
-  ResetCipherNonce(cipher_info);
-  key=DestroyStringInfo(key);
-  plaintext=DecipherCipher(cipher_info,ciphertext);
-  results=StringToStringInfo(CipherPlaintext);
-  clone=CompareStringInfo(plaintext,results) == 0 ? WizardTrue : WizardFalse;
+  SetCipherNonce(cipher_info,nonce);
+  text=AcquireStringInfo(64);
+  ResetStringInfo(text);
+  (void) EncipherCipher(cipher_info,text);
+  results=AcquireStringInfo(64);
+  SetStringInfoDatum(results,chacha_keystream);
+  clone=CompareStringInfo(text,results) == 0 ? WizardTrue : WizardFalse;
   (void) PrintValidateString(stdout,"%s.\n",clone != WizardFalse ? "pass" :
     "fail");
   if (clone == WizardFalse)
     pass=WizardFalse;
   results=DestroyStringInfo(results);
-  plaintext=DestroyStringInfo(plaintext);
+  text=DestroyStringInfo(text);
   cipher_info=DestroyCipherInfo(cipher_info);
   /*
-    Validate CTR mode.
+    Round trip in each stream mode.
   */
-  (void) PrintValidateString(stdout,
-    "testing Chacha CTR-mode encipher/decipher:\n");
-  cipher_info=AcquireCipherInfo(ChachaCipher,CTRMode);
-  key=StringToStringInfo(CipherKey);
-  SetCipherKey(cipher_info,key);
-  ResetCipherNonce(cipher_info);
-  key=DestroyStringInfo(key);
-  plaintext=StringToStringInfo(CipherPlaintext);
-  (void) PrintValidateString(stdout,"  test 0 ");
-  ciphertext=EncipherCipher(cipher_info,plaintext);
-  key=StringToStringInfo(CipherKey);
-  SetCipherKey(cipher_info,key);
-  ResetCipherNonce(cipher_info);
-  key=DestroyStringInfo(key);
-  plaintext=DecipherCipher(cipher_info,ciphertext);
-  results=StringToStringInfo(CipherPlaintext);
-  clone=CompareStringInfo(plaintext,results) == 0 ? WizardTrue : WizardFalse;
-  (void) PrintValidateString(stdout,"%s.\n",clone != WizardFalse ? "pass" :
-     "fail");
-  if (clone == WizardFalse)
-    pass=WizardFalse;
-  results=DestroyStringInfo(results);
+  plaintext=AcquireStringInfo(1000);
+  for (i=0; i < 1000; i++)
+    GetStringInfoDatum(plaintext)[i]=(unsigned char) (i*7+3);
+  for (i=0; i < 3; i++)
+  {
+    (void) PrintValidateString(stdout,"  test %.17g ",(double) i+1);
+    cipher_info=AcquireCipherInfo(ChachaCipher,modes[i]);
+    SetCipherKey(cipher_info,key);
+    SetCipherNonce(cipher_info,nonce);
+    text=CloneStringInfo(plaintext);
+    (void) EncipherCipher(cipher_info,text);
+    clone=CompareStringInfo(text,plaintext) != 0 ? WizardTrue : WizardFalse;
+    (void) DecipherCipher(cipher_info,text);
+    SetStringInfoLength(text,1000);
+    if (CompareStringInfo(text,plaintext) != 0)
+      clone=WizardFalse;
+    (void) PrintValidateString(stdout,"%s.\n",clone != WizardFalse ? "pass" :
+      "fail");
+    if (clone == WizardFalse)
+      pass=WizardFalse;
+    text=DestroyStringInfo(text);
+    cipher_info=DestroyCipherInfo(cipher_info);
+  }
   plaintext=DestroyStringInfo(plaintext);
-  cipher_info=DestroyCipherInfo(cipher_info);
+  nonce=DestroyStringInfo(nonce);
+  key=DestroyStringInfo(key);
   return(pass);
 }
 
@@ -925,6 +880,183 @@ static WizardBooleanType TestMime(void)
       WizardTrue : WizardFalse;
   (void) PrintValidateString(stdout,"%s.\n",pass != WizardFalse ? "pass" :
     "fail");
+  return(pass);
+}
+
+static WizardBooleanType TestMLKEM(void)
+{
+  const struct MLKEMTestVector
+    *vector;
+
+  HashInfo
+    *hash_info;
+
+  MLKEMInfo
+    *bob_info,
+    *alice_info;
+
+  ssize_t
+    i;
+
+  StringInfo
+    *ciphertext,
+    *d,
+    *public_key,
+    *results,
+    *seed,
+    *z;
+
+  WizardBooleanType
+    clone,
+    pass,
+    status;
+
+  (void) PrintValidateString(stdout,"testing ML-KEM-1024:\n");
+  pass=WizardTrue;
+  hash_info=AcquireHashInfo(SHA2256Hash);
+  results=AcquireStringInfo(32);
+  for (i=0; i < MLKEMTestVectors; i++)
+  {
+    vector=mlkem_test_vector+i;
+    (void) PrintValidateString(stdout,"  test %.17g ",(double) i);
+    alice_info=AcquireMLKEMInfo();
+    bob_info=AcquireMLKEMInfo();
+    d=AcquireStringInfo(32);
+    SetStringInfoDatum(d,vector->seed);
+    z=AcquireStringInfo(32);
+    SetStringInfoDatum(z,vector->seed+32);
+    seed=AcquireStringInfo(32);
+    SetStringInfoDatum(seed,vector->seed+64);
+    status=GenerateMLKEMKeysFromSeed(alice_info,d,z);
+    if (status != WizardFalse)
+      status=EncapsulateMLKEMFromSeed(bob_info,GetMLKEMPublicKey(alice_info),
+        seed);
+    clone=status;
+    /*
+      Key generation and encapsulation.
+    */
+    if (clone != WizardFalse)
+      {
+        InitializeHash(hash_info);
+        UpdateHash(hash_info,GetMLKEMPublicKey(alice_info));
+        FinalizeHash(hash_info);
+        SetStringInfoDatum(results,vector->public_key);
+        if (CompareStringInfo(GetHashDigest(hash_info),results) != 0)
+          clone=WizardFalse;
+        InitializeHash(hash_info);
+        UpdateHash(hash_info,GetMLKEMPrivateKey(alice_info));
+        FinalizeHash(hash_info);
+        SetStringInfoDatum(results,vector->private_key);
+        if (CompareStringInfo(GetHashDigest(hash_info),results) != 0)
+          clone=WizardFalse;
+        InitializeHash(hash_info);
+        UpdateHash(hash_info,GetMLKEMCiphertext(bob_info));
+        FinalizeHash(hash_info);
+        SetStringInfoDatum(results,vector->ciphertext);
+        if (CompareStringInfo(GetHashDigest(hash_info),results) != 0)
+          clone=WizardFalse;
+        SetStringInfoDatum(results,vector->shared_secret);
+        if (CompareStringInfo(GetMLKEMSharedSecret(bob_info),results) != 0)
+          clone=WizardFalse;
+      }
+    /*
+      Decapsulation.
+    */
+    if ((clone != WizardFalse) && (DecapsulateMLKEM(alice_info,
+         GetMLKEMPrivateKey(alice_info),GetMLKEMCiphertext(bob_info)) ==
+         WizardFalse))
+      clone=WizardFalse;
+    if ((clone != WizardFalse) && (CompareStringInfo(GetMLKEMSharedSecret(
+         alice_info),results) != 0))
+      clone=WizardFalse;
+    /*
+      Implicit rejection of a corrupt ciphertext.
+    */
+    if (clone != WizardFalse)
+      {
+        ciphertext=CloneStringInfo(GetMLKEMCiphertext(bob_info));
+        GetStringInfoDatum(ciphertext)[0]^=0x01;
+        if (DecapsulateMLKEM(alice_info,GetMLKEMPrivateKey(alice_info),
+            ciphertext) == WizardFalse)
+          clone=WizardFalse;
+        SetStringInfoDatum(results,vector->rejection);
+        if (CompareStringInfo(GetMLKEMSharedSecret(alice_info),results) != 0)
+          clone=WizardFalse;
+        ciphertext=DestroyStringInfo(ciphertext);
+      }
+    /*
+      Reject a public key with a coefficient that is not reduced modulo q.
+    */
+    if (clone != WizardFalse)
+      {
+        public_key=CloneStringInfo(GetMLKEMPublicKey(alice_info));
+        GetStringInfoDatum(public_key)[0]=0xff;
+        GetStringInfoDatum(public_key)[1]|=0x0f;
+        if (EncapsulateMLKEMFromSeed(bob_info,public_key,seed) != WizardFalse)
+          clone=WizardFalse;
+        public_key=DestroyStringInfo(public_key);
+      }
+    (void) PrintValidateString(stdout,"%s.\n",clone != WizardFalse ? "pass" :
+      "fail");
+    if (clone == WizardFalse)
+      pass=WizardFalse;
+    seed=DestroyStringInfo(seed);
+    z=DestroyStringInfo(z);
+    d=DestroyStringInfo(d);
+    bob_info=DestroyMLKEMInfo(bob_info);
+    alice_info=DestroyMLKEMInfo(alice_info);
+  }
+  /*
+    Random key pair round trip.
+  */
+  (void) PrintValidateString(stdout,"  test %.17g ",(double) i);
+  alice_info=AcquireMLKEMInfo();
+  bob_info=AcquireMLKEMInfo();
+  clone=GenerateMLKEMKeys(alice_info);
+  if (clone != WizardFalse)
+    clone=EncapsulateMLKEM(bob_info,GetMLKEMPublicKey(alice_info));
+  if (clone != WizardFalse)
+    clone=DecapsulateMLKEM(alice_info,GetMLKEMPrivateKey(alice_info),
+      GetMLKEMCiphertext(bob_info));
+  if ((clone != WizardFalse) && (CompareStringInfo(GetMLKEMSharedSecret(
+       alice_info),GetMLKEMSharedSecret(bob_info)) != 0))
+    clone=WizardFalse;
+  (void) PrintValidateString(stdout,"%s.\n",clone != WizardFalse ? "pass" :
+    "fail");
+  if (clone == WizardFalse)
+    pass=WizardFalse;
+  bob_info=DestroyMLKEMInfo(bob_info);
+  alice_info=DestroyMLKEMInfo(alice_info);
+  results=DestroyStringInfo(results);
+  hash_info=DestroyHashInfo(hash_info);
+  return(pass);
+}
+
+static WizardBooleanType TestPBKDF2(void)
+{
+  StringInfo
+    *key,
+    *passphrase,
+    *results,
+    *salt;
+
+  WizardBooleanType
+    pass;
+
+  (void) PrintValidateString(stdout,"testing PBKDF2-HMAC-SHA256:\n");
+  (void) PrintValidateString(stdout,"  test 0 ");
+  passphrase=StringToStringInfo("password");
+  salt=StringToStringInfo("salt");
+  key=DerivePassphraseKey(passphrase,salt,4096,32);
+  results=AcquireStringInfo(32);
+  SetStringInfoDatum(results,pbkdf2_key);
+  pass=CompareStringInfo(key,results) == 0 ? WizardTrue : WizardFalse;
+  (void) PrintValidateString(stdout,"%s.\n",pass != WizardFalse ? "pass" :
+    "fail");
+  results=DestroyStringInfo(results);
+  key=DestroyStringInfo(key);
+  salt=DestroyStringInfo(salt);
+  passphrase=DestroyStringInfo(passphrase);
   return(pass);
 }
 
@@ -1421,7 +1553,7 @@ static WizardBooleanType TestSHA3(void)
     pass,
     status;
 
-  (void) PrintValidateString(stdout,"testing sha3:\n");
+  (void) PrintValidateString(stdout,"testing sha3-256:\n");
   pass=WizardTrue;
   hash_info=AcquireHashInfo(SHA3256Hash);
   for (i=0; i < SHA3TestVectors; i++)
@@ -1430,7 +1562,7 @@ static WizardBooleanType TestSHA3(void)
     status=InitializeHash(hash_info);
     if (status == WizardFalse)
       pass=WizardFalse;
-    plaintext=StringToStringInfo((char *) sha1_test_vector[i].plaintext);
+    plaintext=StringToStringInfo((char *) sha3_test_vector[i].plaintext);
     status=UpdateHash(hash_info,plaintext);
     if (status == WizardFalse)
       pass=WizardFalse;
@@ -1765,6 +1897,10 @@ int main(int argc,char **argv)
   if (TestSerpent() == WizardFalse)
     pass=WizardFalse;
   if (TestTwofish() == WizardFalse)
+    pass=WizardFalse;
+  if (TestMLKEM() == WizardFalse)
+    pass=WizardFalse;
+  if (TestPBKDF2() == WizardFalse)
     pass=WizardFalse;
   if (TestBZIPEntropy() == WizardFalse)
     pass=WizardFalse;

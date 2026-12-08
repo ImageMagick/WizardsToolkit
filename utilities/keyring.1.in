@@ -6,16 +6,22 @@ keyring \-
 \fBkeyring\fP [\fIoptions\fP ...] [\fIkeyring\fP ...]  keyring.rdf
 
 \fBkeyring\fP [\fIoptions\fP ...] -export id [\fIkeyring\fP ...] keyring.xdm
+
+\fBkeyring\fP [\fIoptions\fP ...] -generate public.key
 .SH OVERVIEW
-\fBKeyring\fP imports, exports, list properties of keys in your keyring.
+\fBKeyring\fP imports, exports, list properties of keys in your keyring, and generates ML-KEM-1024 (FIPS 203) public/private key pairs for public key authentication.  With \fB-generate\fP the private key is wrapped with your passphrase and added to your keyring and the public key is written to the named file; give that file to anyone who should encipher content for you.
 
 For more information about the keyring command, point your browser to file://@DOCUMENTATION_PATH@/www/keyring.html or https://urban-warrior.org/WizardsToolkit/script/keyring.php.
 .SH DESCRIPTION
   -debug events        display copious debugging information
   -export id           export a key from your keyring
+  -generate            generate an ML-KEM-1024 public/private key pair
   -help                print program options
+  -key hash            derive the private key wrapping key with this hash
+  -keyring filename    add the private key to this keyring
   -list type           print a list of supported option arguments
   -log format          format of debugging information
+  -passphrase filename get the passphrase from this file
   -version             print version information
 .SH SEE-ALSO
 WizardsToolkit(1)

@@ -58,7 +58,8 @@
 #define KeyringFilename  "keyring.xdm"
 #define KeyringFiletype  "keyring"
 #define KeyringProtocolMajorVersion  1
-#define KeyringProtocolMinorVersion  1
+#define KeyringProtocolMinorVersion  2
+#define KeyringSupportedMinorVersion  2  /* PBKDF2-wrapped keys */
 #define KeyringMaxFieldLength  1048576UL
 
 /*
@@ -441,6 +442,28 @@ WizardExport WizardBooleanType ExportKeyringKey(KeyringInfo *keyring_info,
       return(ThrowCorruptKeyring(GetWizardModule(),file_info,exception));
     if (CompareStringInfo(keyring_info->id,record.id) == 0)
       {
+        if ((record.protocol_major < KeyringProtocolMajorVersion) ||
+            ((record.protocol_major == KeyringProtocolMajorVersion) &&
+             (record.protocol_minor < KeyringSupportedMinorVersion)))
+          {
+            char
+              *id;
+
+            /*
+              Keys from keyring protocol 1.0 and 1.1 were wrapped with the raw
+              passphrase; they belong to cipher protocol 1.0 content, which is
+              no longer supported.
+            */
+            id=StringInfoToHexString(record.id);
+            (void) ThrowWizardException(exception,GetWizardModule(),
+              KeyringError,"key `%s' uses keyring protocol %u.%u, which is no "
+              "longer supported: `%s'",id,(unsigned int) record.protocol_major,
+              (unsigned int) record.protocol_minor,GetFilePath(file_info));
+            id=DestroyString(id);
+            ResetKeyringRecord(&record);
+            file_info=DestroyFileInfo(file_info,exception);
+            return(WizardFalse);
+          }
         keyring_info->protocol_major=record.protocol_major;
         keyring_info->protocol_minor=record.protocol_minor;
         keyring_info->timestamp=record.timestamp;

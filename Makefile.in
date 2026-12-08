@@ -288,8 +288,9 @@ am__wizard_libWizardsToolkit_la_SOURCES_DIST = wizard/aes.c \
 	wizard/md5.h wizard/memory.c wizard/memory_.h \
 	wizard/memory-private.h wizard/method-attribute.h \
 	wizard/mime.c wizard/mime.h wizard/mime-private.h \
-	wizard/nt-base.h wizard/option.c wizard/option.h \
-	wizard/passphrase.c wizard/passphrase.h wizard/random.c \
+	wizard/mlkem.c wizard/mlkem.h wizard/nt-base.h wizard/option.c \
+	wizard/option.h wizard/passphrase.c wizard/passphrase.h \
+	wizard/public.c wizard/public.h wizard/random.c \
 	wizard/random_.h wizard/resource.c wizard/resource_.h \
 	wizard/sanitize.c wizard/sanitize.h wizard/secret.c \
 	wizard/secret.h wizard/semaphore.c wizard/semaphore.h \
@@ -317,15 +318,16 @@ am__objects_1 = wizard/aes.lo wizard/authenticate.lo wizard/blob.lo \
 	wizard/hash.lo wizard/hashmap.lo wizard/hmac.lo wizard/key.lo \
 	wizard/keyring.lo wizard/locale.lo wizard/log.lo \
 	wizard/lzma.lo wizard/magick.lo wizard/md5.lo wizard/memory.lo \
-	wizard/mime.lo wizard/option.lo wizard/passphrase.lo \
-	wizard/random.lo wizard/resource.lo wizard/sanitize.lo \
-	wizard/secret.lo wizard/semaphore.lo wizard/serpent.lo \
-	wizard/signature.lo wizard/sha1.lo wizard/sha2224.lo \
-	wizard/sha2256.lo wizard/sha2384.lo wizard/sha2512.lo \
-	wizard/sha3.lo wizard/splay-tree.lo wizard/string.lo \
-	wizard/thread.lo wizard/timer.lo wizard/token.lo \
-	wizard/twofish.lo wizard/utility.lo wizard/version.lo \
-	wizard/wizard.lo wizard/xml-tree.lo wizard/zip.lo
+	wizard/mime.lo wizard/mlkem.lo wizard/option.lo \
+	wizard/passphrase.lo wizard/public.lo wizard/random.lo \
+	wizard/resource.lo wizard/sanitize.lo wizard/secret.lo \
+	wizard/semaphore.lo wizard/serpent.lo wizard/signature.lo \
+	wizard/sha1.lo wizard/sha2224.lo wizard/sha2256.lo \
+	wizard/sha2384.lo wizard/sha2512.lo wizard/sha3.lo \
+	wizard/splay-tree.lo wizard/string.lo wizard/thread.lo \
+	wizard/timer.lo wizard/token.lo wizard/twofish.lo \
+	wizard/utility.lo wizard/version.lo wizard/wizard.lo \
+	wizard/xml-tree.lo wizard/zip.lo
 @WIN32_NATIVE_BUILD_TRUE@am__objects_2 = wizard/nt-base.lo
 am_wizard_libWizardsToolkit_la_OBJECTS = $(am__objects_1) \
 	$(am__objects_2)
@@ -415,8 +417,9 @@ am__depfiles_remade = tests/$(DEPDIR)/validate-validate.Po \
 	wizard/$(DEPDIR)/log.Plo wizard/$(DEPDIR)/lzma.Plo \
 	wizard/$(DEPDIR)/magick.Plo wizard/$(DEPDIR)/md5.Plo \
 	wizard/$(DEPDIR)/memory.Plo wizard/$(DEPDIR)/mime.Plo \
-	wizard/$(DEPDIR)/nt-base.Plo wizard/$(DEPDIR)/option.Plo \
-	wizard/$(DEPDIR)/passphrase.Plo wizard/$(DEPDIR)/random.Plo \
+	wizard/$(DEPDIR)/mlkem.Plo wizard/$(DEPDIR)/nt-base.Plo \
+	wizard/$(DEPDIR)/option.Plo wizard/$(DEPDIR)/passphrase.Plo \
+	wizard/$(DEPDIR)/public.Plo wizard/$(DEPDIR)/random.Plo \
 	wizard/$(DEPDIR)/resource.Plo wizard/$(DEPDIR)/sanitize.Plo \
 	wizard/$(DEPDIR)/secret.Plo wizard/$(DEPDIR)/semaphore.Plo \
 	wizard/$(DEPDIR)/serpent.Plo wizard/$(DEPDIR)/sha1.Plo \
@@ -1194,11 +1197,15 @@ WIZARD_BASE_SRCS = \
   wizard/mime.c \
   wizard/mime.h \
   wizard/mime-private.h \
+  wizard/mlkem.c \
+  wizard/mlkem.h \
   wizard/nt-base.h \
   wizard/option.c \
   wizard/option.h \
   wizard/passphrase.c \
   wizard/passphrase.h \
+  wizard/public.c \
+  wizard/public.h \
   wizard/option.h \
   wizard/random.c \
   wizard/random_.h \
@@ -1288,8 +1295,10 @@ WIZARD_INCLUDE_HDRS = \
   wizard/memory_.h \
   wizard/method-attribute.h \
   wizard/mime.h \
+  wizard/mlkem.h \
   wizard/option.h \
   wizard/passphrase.h \
+  wizard/public.h \
   wizard/random_.h \
   wizard/resource_.h \
   wizard/sanitize.h \
@@ -1413,6 +1422,7 @@ UTILITIES_TESTS = \
 	utilities/tests/cipher-info.tap \
 	utilities/tests/decipher.tap \
 	utilities/tests/keyring.tap \
+	utilities/tests/public.tap \
 	utilities/tests/digest.tap
 
 UTILITIES_MANS = \
@@ -1700,9 +1710,13 @@ wizard/memory.lo: wizard/$(am__dirstamp) \
 	wizard/$(DEPDIR)/$(am__dirstamp)
 wizard/mime.lo: wizard/$(am__dirstamp) \
 	wizard/$(DEPDIR)/$(am__dirstamp)
+wizard/mlkem.lo: wizard/$(am__dirstamp) \
+	wizard/$(DEPDIR)/$(am__dirstamp)
 wizard/option.lo: wizard/$(am__dirstamp) \
 	wizard/$(DEPDIR)/$(am__dirstamp)
 wizard/passphrase.lo: wizard/$(am__dirstamp) \
+	wizard/$(DEPDIR)/$(am__dirstamp)
+wizard/public.lo: wizard/$(am__dirstamp) \
 	wizard/$(DEPDIR)/$(am__dirstamp)
 wizard/random.lo: wizard/$(am__dirstamp) \
 	wizard/$(DEPDIR)/$(am__dirstamp)
@@ -1886,9 +1900,11 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/md5.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/memory.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/mime.Plo@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/mlkem.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/nt-base.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/option.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/passphrase.Plo@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/public.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/random.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/resource.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wizard/$(DEPDIR)/sanitize.Plo@am__quote@ # am--include-marker
@@ -2685,9 +2701,11 @@ distclean: distclean-am
 	-rm -f wizard/$(DEPDIR)/md5.Plo
 	-rm -f wizard/$(DEPDIR)/memory.Plo
 	-rm -f wizard/$(DEPDIR)/mime.Plo
+	-rm -f wizard/$(DEPDIR)/mlkem.Plo
 	-rm -f wizard/$(DEPDIR)/nt-base.Plo
 	-rm -f wizard/$(DEPDIR)/option.Plo
 	-rm -f wizard/$(DEPDIR)/passphrase.Plo
+	-rm -f wizard/$(DEPDIR)/public.Plo
 	-rm -f wizard/$(DEPDIR)/random.Plo
 	-rm -f wizard/$(DEPDIR)/resource.Plo
 	-rm -f wizard/$(DEPDIR)/sanitize.Plo
@@ -2795,9 +2813,11 @@ maintainer-clean: maintainer-clean-am
 	-rm -f wizard/$(DEPDIR)/md5.Plo
 	-rm -f wizard/$(DEPDIR)/memory.Plo
 	-rm -f wizard/$(DEPDIR)/mime.Plo
+	-rm -f wizard/$(DEPDIR)/mlkem.Plo
 	-rm -f wizard/$(DEPDIR)/nt-base.Plo
 	-rm -f wizard/$(DEPDIR)/option.Plo
 	-rm -f wizard/$(DEPDIR)/passphrase.Plo
+	-rm -f wizard/$(DEPDIR)/public.Plo
 	-rm -f wizard/$(DEPDIR)/random.Plo
 	-rm -f wizard/$(DEPDIR)/resource.Plo
 	-rm -f wizard/$(DEPDIR)/sanitize.Plo

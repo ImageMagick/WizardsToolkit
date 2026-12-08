@@ -350,7 +350,8 @@ static int WizardMain(int argc,char **argv)
     if ((status == WizardFalse) ||
         (GetExceptionSeverity(exception) != UndefinedException))
       {
-        if ((GetExceptionSeverity(exception) < ErrorException) &&
+        if ((GetExceptionSeverity(exception) != UndefinedException) &&
+            (GetExceptionSeverity(exception) < ErrorException) &&
             (regard_warnings == WizardFalse))
           status=WizardTrue;
         CatchException(exception);

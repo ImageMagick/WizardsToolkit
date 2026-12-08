@@ -39,6 +39,7 @@
 #include "wizard/studio.h"
 #include "wizard/exception.h"
 #include "wizard/exception-private.h"
+#include "wizard/hmac.h"
 #include "wizard/memory_.h"
 #include "wizard/passphrase.h"
 #include "wizard/utility-private.h"
@@ -365,6 +366,105 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
 }
 
 
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   D e r i v e P a s s p h r a s e K e y                                     %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  DerivePassphraseKey() derives a key from a passphrase with PBKDF2 (RFC 8018)
+%  using HMAC-SHA256 as the pseudorandom function.  The iteration count makes
+%  each passphrase guess expensive for anyone holding a wrapped key.
+%
+%  The format of the DerivePassphraseKey method is:
+%
+%      StringInfo *DerivePassphraseKey(const StringInfo *passphrase,
+%        const StringInfo *salt,const size_t iterations,const size_t length)
+%
+%  A description of each parameter follows:
+%
+%    o passphrase: The passphrase.
+%
+%    o salt: The salt; use a fresh random value for every derived key.
+%
+%    o iterations: The PBKDF2 iteration count.
+%
+%    o length: The derived key length in bytes.
+%
+*/
+WizardExport StringInfo *DerivePassphraseKey(const StringInfo *passphrase,
+  const StringInfo *salt,const size_t iterations,const size_t length)
+{
+  const StringInfo
+    *digest;
+
+  HMACInfo
+    *hmac_info;
+
+  size_t
+    block,
+    extent,
+    i,
+    j;
+
+  StringInfo
+    *accumulator,
+    *key,
+    *message;
+
+  unsigned char
+    *p;
+
+  (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
+  WizardAssert(AuthenticateDomain,passphrase != (const StringInfo *) NULL);
+  WizardAssert(AuthenticateDomain,salt != (const StringInfo *) NULL);
+  WizardAssert(AuthenticateDomain,iterations != 0);
+  hmac_info=AcquireHMACInfo(SHA2256Hash);
+  key=AcquireStringInfo(length);
+  message=AcquireStringInfo(GetStringInfoLength(salt)+4);
+  accumulator=AcquireStringInfo(GetHMACDigestsize(hmac_info));
+  for (block=1, extent=0; extent < length; block++)
+  {
+    /*
+      T(block) = U(1) ^ U(2) ^ ... ^ U(iterations), where
+      U(1) = HMAC(passphrase, salt || block) and U(i) = HMAC(passphrase,U(i-1)).
+    */
+    SetStringInfoLength(message,GetStringInfoLength(salt)+4);
+    p=GetStringInfoDatum(message);
+    (void) memcpy(p,GetStringInfoDatum(salt),GetStringInfoLength(salt));
+    p+=GetStringInfoLength(salt);
+    p[0]=(unsigned char) (block >> 24);
+    p[1]=(unsigned char) (block >> 16);
+    p[2]=(unsigned char) (block >> 8);
+    p[3]=(unsigned char) block;
+    ConstructHMAC(hmac_info,passphrase,message);
+    digest=GetHMACDigest(hmac_info);
+    SetStringInfo(accumulator,digest);
+    for (i=1; i < iterations; i++)
+    {
+      SetStringInfoLength(message,GetStringInfoLength(digest));
+      SetStringInfo(message,digest);
+      ConstructHMAC(hmac_info,passphrase,message);
+      digest=GetHMACDigest(hmac_info);
+      for (j=0; j < GetStringInfoLength(accumulator); j++)
+        GetStringInfoDatum(accumulator)[j]^=GetStringInfoDatum(digest)[j];
+    }
+    for (j=0; (j < GetStringInfoLength(accumulator)) && (extent < length); j++)
+      GetStringInfoDatum(key)[extent++]=GetStringInfoDatum(accumulator)[j];
+  }
+  ResetStringInfo(accumulator);
+  accumulator=DestroyStringInfo(accumulator);
+  ResetStringInfo(message);
+  message=DestroyStringInfo(message);
+  hmac_info=DestroyHMACInfo(hmac_info);
+  return(key);
+}
+
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %                                                                             %

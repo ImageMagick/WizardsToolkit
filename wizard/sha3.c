@@ -50,7 +50,6 @@
 /*
   Define declarations.
 */
-#define SHA3Blocksize  64
 #define SHA3Digestsize  64
 #define SHA3Index(x,y)  (((x) % 5)+5*((y) % 5))
 #define SHA3Lanes  25
@@ -145,18 +144,14 @@ WizardExport SHA3Info *AcquireSHA3Info(const HashType hash)
   switch (sha_info->hash)
   {
     case SHA3Hash:
+    case SHA3256Hash:
     {
-      sha_info->digestsize=36;
+      sha_info->digestsize=32;
       break;
     }
     case SHA3224Hash:
     {
       sha_info->digestsize=28;
-      break;
-    }
-    case SHA3256Hash:
-    {
-      sha_info->digestsize=32;
       break;
     }
     case SHA3384Hash:
@@ -172,7 +167,6 @@ WizardExport SHA3Info *AcquireSHA3Info(const HashType hash)
     default:
       ThrowWizardFatalError(HashDomain,HashIOError);
   }
-  sha_info->blocksize=SHA3Blocksize;
   sha_info->digest=AcquireStringInfo(sha_info->digestsize);
   lsb_first=1;
   sha_info->lsb_first=(int) (*(char *) &lsb_first) == 1 ? WizardTrue :
@@ -412,22 +406,29 @@ static inline void AbsorbQueue(SHA3Info *sha_info)
   sha_info->bits_in_queue=0;
 }
 
-static inline void PadAndSwitchToSqueezingPhase(SHA3Info *sha_info)
+static inline void AppendSHA3Bit(SHA3Info *sha_info,const unsigned int bit)
 {
-  if ((sha_info->bits_in_queue+1) == sha_info->rate)
+  if (bit != 0)
+    sha_info->message[sha_info->bits_in_queue/8]|=(unsigned char) (1 <<
+      (sha_info->bits_in_queue % 8));
+  sha_info->bits_in_queue++;
+  if (sha_info->bits_in_queue == sha_info->rate)
     {
-      sha_info->message[sha_info->bits_in_queue/8]|=1 <<
-        (sha_info->bits_in_queue % 8);
       AbsorbQueue(sha_info);
       memset(sha_info->message,0,sha_info->rate/8);
     }
-  else
-    {
-      memset(sha_info->message+(sha_info->bits_in_queue+7)/8,0,sha_info->rate/8-
-        (sha_info->bits_in_queue+7)/8);
-      sha_info->message[sha_info->bits_in_queue/8]|=1 <<
-        (sha_info->bits_in_queue % 8);
-    }
+}
+
+static inline void PadAndSwitchToSqueezingPhase(SHA3Info *sha_info)
+{
+  /*
+    FIPS 202: append the SHA-3 domain separation bits 01, then pad10*1.
+  */
+  memset(sha_info->message+(sha_info->bits_in_queue+7)/8,0,sha_info->rate/8-
+    (sha_info->bits_in_queue+7)/8);
+  AppendSHA3Bit(sha_info,0);
+  AppendSHA3Bit(sha_info,1);
+  AppendSHA3Bit(sha_info,1);
   sha_info->message[(sha_info->rate-1)/8]|=1 << ((sha_info->rate-1) % 8);
   AbsorbQueue(sha_info);
   memcpy(sha_info->message,sha_info->state,8*sha_info->rate/64);
@@ -698,6 +699,7 @@ static inline WizardBooleanType InitializeSponge(SHA3Info *sha_info,
   SHA3InitializeRho(sha_info);
   sha_info->rate=rate;
   sha_info->capacity=capacity;
+  sha_info->blocksize=rate/8;  /* the HMAC block size is the sponge rate */
   sha_info->length=0;
   memset(sha_info->state,0,SHA3PermutationSize/8);
   memset(sha_info->message,0,SHA3MaximumRate/8);
@@ -718,16 +720,12 @@ WizardExport WizardBooleanType InitializeSHA3(SHA3Info *sha_info)
   assert(sha_info->signature == WizardSignature);
   switch (sha_info->hash)
   {
-    case SHA3Hash:
-    {
-      status=InitializeSponge(sha_info,1024,576);
-      break;
-    }
     case SHA3224Hash:
     {
       status=InitializeSponge(sha_info,1152,448);
       break;
     }
+    case SHA3Hash:
     case SHA3256Hash:
     {
       status=InitializeSponge(sha_info,1088,512);

@@ -22,7 +22,15 @@
 extern "C" {
 #endif
 
+/*
+  PBKDF2-HMAC-SHA256 iterations for passphrase-wrapped keys (OWASP 2023).
+*/
+#define PassphraseKeyIterations  600000
+#define PassphraseKeyLength  32
+
 extern WizardExport StringInfo
+  *DerivePassphraseKey(const StringInfo *,const StringInfo *,const size_t,
+    const size_t),
   *GetPassphrase(ExceptionInfo *exception);
 
 #if defined(__cplusplus) || defined(c_plusplus)

@@ -101,11 +101,15 @@ WIZARD_BASE_SRCS = \
   wizard/mime.c \
   wizard/mime.h \
   wizard/mime-private.h \
+  wizard/mlkem.c \
+  wizard/mlkem.h \
   wizard/nt-base.h \
   wizard/option.c \
   wizard/option.h \
   wizard/passphrase.c \
   wizard/passphrase.h \
+  wizard/public.c \
+  wizard/public.h \
   wizard/option.h \
   wizard/random.c \
   wizard/random_.h \
@@ -201,8 +205,10 @@ WIZARD_INCLUDE_HDRS = \
   wizard/memory_.h \
   wizard/method-attribute.h \
   wizard/mime.h \
+  wizard/mlkem.h \
   wizard/option.h \
   wizard/passphrase.h \
+  wizard/public.h \
   wizard/random_.h \
   wizard/resource_.h \
   wizard/sanitize.h \

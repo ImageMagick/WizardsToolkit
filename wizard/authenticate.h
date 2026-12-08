@@ -48,6 +48,7 @@ extern WizardExport const char
   *GetAuthenticatePassphrase(const AuthenticateInfo *);
 
 extern WizardExport const StringInfo
+  *GetAuthenticateEncapsulation(const AuthenticateInfo *),
   *GetAuthenticateId(const AuthenticateInfo *),
   *GetAuthenticateKey(const AuthenticateInfo *);
 
@@ -55,13 +56,16 @@ extern WizardExport size_t
   GetAuthenticateKeyLength(const AuthenticateInfo *);
 
 extern WizardExport void
+  SetAuthenticateEncapsulation(AuthenticateInfo *,const StringInfo *),
   SetAuthenticateId(AuthenticateInfo *,const StringInfo *),
   SetAuthenticateKeyLength(AuthenticateInfo *,const size_t),
-  SetAuthenticatePassphrase(AuthenticateInfo *,const char *);
+  SetAuthenticatePassphrase(AuthenticateInfo *,const char *),
+  SetAuthenticatePublicKey(AuthenticateInfo *,const char *);
 
 extern WizardExport WizardBooleanType
   AuthenticateKey(AuthenticateInfo *,ExceptionInfo *),
-  GenerateAuthenticateKey(AuthenticateInfo *,ExceptionInfo *);
+  GenerateAuthenticateKey(AuthenticateInfo *,ExceptionInfo *),
+  GenerateAuthenticateKeyPair(AuthenticateInfo *,const char *,ExceptionInfo *);
 
 #if defined(__cplusplus) || defined(c_plusplus)
 }

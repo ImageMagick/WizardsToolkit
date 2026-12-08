@@ -118,8 +118,9 @@ WizardExport ChachaInfo *AcquireChachaInfo(void)
 %                                                                             %
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %
-%  DecipherChachaBlock() deciphers a single block of ciphertext to produce a
-%  block of plaintext.
+%  DecipherChachaBlock() is the same keystream function as
+%  EncipherChachaBlock(): the CTR, CFB, and OFB modes only ever run the block
+%  function forward.
 %
 %  The format of the DecipherChachaBlock method is:
 %
@@ -175,34 +176,10 @@ WizardExport ChachaInfo *DestroyChachaInfo(ChachaInfo *chacha_info)
 }
 
 /*
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% %                                                                             %
-%                                                                             %
-%                                                                             %
-%   E n c i p h e r C h a c h a B l o c k                                     %
-%                                                                             %
-%                                                                             %
-%                                                                             %
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%
-%  EncipherChachaBlock() enciphers a single block of plaintext to produce a
-%  block of ciphertext.
-%
-%  The format of the EncipherChachaBlock method is:
-%
-%      void EncipherChacha(ChachaInfo *chacha_info,
-%        const unsigned char *plaintext,unsigned char *ciphertext)
-%
-%  A description of each parameter follows:
-%
-%    o chacha_info: The cipher context.
-%
-%    o plaintext: The plain text.
-%
-%    o ciphertext: The cipher text.
-%
+  ChachaRounds() applies the ChaCha20 block function (RFC 8439 section 2.3) to
+  a 16-word state and writes the 64-byte serialized keystream block.
 */
-WizardExport void EncipherChachaBlock(ChachaInfo *chacha_info,
-  const unsigned char *plaintext,unsigned char *ciphertext)
+static void ChachaRounds(const unsigned int *state,unsigned char *keystream)
 {
 #define ChachaAdd(v,w)  ((unsigned int) ((v)+(w)) & 0xFFFFFFFFU)
 #define ChachaQuarterRound(a,b,c,d) \
@@ -222,112 +199,89 @@ WizardExport void EncipherChachaBlock(ChachaInfo *chacha_info,
   (p)[3]=((unsigned char) (((v) >> 24) & 0xff)); \
 }
 
-   ssize_t
+  ssize_t
     i;
 
   unsigned int
-    x0,
-    x1,
-    x2,
-    x3,
-    x4,
-    x5,
-    x6,
-    x7,
-    x8,
-    x9,
-    x10,
-    x11,
-    x12,
-    x13,
-    x14,
-    x15;
+    x[16];
 
-  /*
-    Encipher one block.
-  */
-  x0=chacha_info->key[0];
-  x1=chacha_info->key[1];
-  x2=chacha_info->key[2];
-  x3=chacha_info->key[3];
-  x4=chacha_info->key[4];
-  x5=chacha_info->key[5];
-  x6=chacha_info->key[6];
-  x7=chacha_info->key[7];
-  x8=chacha_info->key[8];
-  x9=chacha_info->key[9];
-  x10=chacha_info->key[10];
-  x11=chacha_info->key[11];
-  x12=chacha_info->key[12];
-  x13=chacha_info->key[13];
-  x14=chacha_info->key[14];
-  x15=chacha_info->key[15];
+  for (i=0; i < 16; i++)
+    x[i]=state[i];
   for (i=20; i > 0; i-=2)
   {
-    ChachaQuarterRound(x0,x4,x8,x12);
-    ChachaQuarterRound(x1,x5,x9,x13);
-    ChachaQuarterRound(x2,x6,x10,x14);
-    ChachaQuarterRound(x3,x7,x11,x15);
-    ChachaQuarterRound(x0,x5,x10,x15);
-    ChachaQuarterRound(x1,x6,x11,x12);
-    ChachaQuarterRound(x2,x7,x8,x13);
-    ChachaQuarterRound(x3,x4,x9,x14);
+    ChachaQuarterRound(x[0],x[4],x[8],x[12]);
+    ChachaQuarterRound(x[1],x[5],x[9],x[13]);
+    ChachaQuarterRound(x[2],x[6],x[10],x[14]);
+    ChachaQuarterRound(x[3],x[7],x[11],x[15]);
+    ChachaQuarterRound(x[0],x[5],x[10],x[15]);
+    ChachaQuarterRound(x[1],x[6],x[11],x[12]);
+    ChachaQuarterRound(x[2],x[7],x[8],x[13]);
+    ChachaQuarterRound(x[3],x[4],x[9],x[14]);
   }
-  x0=ChachaAdd(x0,chacha_info->key[0]);
-  x1=ChachaAdd(x1,chacha_info->key[1]);
-  x2=ChachaAdd(x2,chacha_info->key[2]);
-  x3=ChachaAdd(x3,chacha_info->key[3]);
-  x4=ChachaAdd(x4,chacha_info->key[4]);
-  x5=ChachaAdd(x5,chacha_info->key[5]);
-  x6=ChachaAdd(x6,chacha_info->key[6]);
-  x7=ChachaAdd(x7,chacha_info->key[7]);
-  x8=ChachaAdd(x8,chacha_info->key[8]);
-  x9=ChachaAdd(x9,chacha_info->key[9]);
-  x10=ChachaAdd(x10,chacha_info->key[10]);
-  x11=ChachaAdd(x11,chacha_info->key[11]);
-  x12=ChachaAdd(x12,chacha_info->key[12]);
-  x13=ChachaAdd(x13,chacha_info->key[13]);
-  x14=ChachaAdd(x14,chacha_info->key[14]);
-  x15=ChachaAdd(x15,chacha_info->key[15]);
-  x0^=PushChachaWord(plaintext+0);
-  x1^=PushChachaWord(plaintext+4);
-  x2^=PushChachaWord(plaintext+8);
-  x3^=PushChachaWord(plaintext+12);
-  x4^=PushChachaWord(plaintext+16);
-  x5^=PushChachaWord(plaintext+20);
-  x6^=PushChachaWord(plaintext+24);
-  x7^=PushChachaWord(plaintext+28);
-  x8^=PushChachaWord(plaintext+32);
-  x9^=PushChachaWord(plaintext+36);
-  x10^=PushChachaWord(plaintext+40);
-  x11^=PushChachaWord(plaintext+44);
-  x12^=PushChachaWord(plaintext+48);
-  x13^=PushChachaWord(plaintext+52);
-  x14^=PushChachaWord(plaintext+56);
-  x15^=PushChachaWord(plaintext+60);
-  PopChachaWord(ciphertext+0,x0);
-  PopChachaWord(ciphertext+4,x1);
-  PopChachaWord(ciphertext+8,x2);
-  PopChachaWord(ciphertext+12,x3);
-  PopChachaWord(ciphertext+16,x4);
-  PopChachaWord(ciphertext+20,x5);
-  PopChachaWord(ciphertext+24,x6);
-  PopChachaWord(ciphertext+28,x7);
-  PopChachaWord(ciphertext+32,x8);
-  PopChachaWord(ciphertext+36,x9);
-  PopChachaWord(ciphertext+40,x10);
-  PopChachaWord(ciphertext+44,x11);
-  PopChachaWord(ciphertext+48,x12);
-  PopChachaWord(ciphertext+52,x13);
-  PopChachaWord(ciphertext+56,x14);
-  PopChachaWord(ciphertext+60,x15);
+  for (i=0; i < 16; i++)
+  {
+    x[i]=ChachaAdd(x[i],state[i]);
+    PopChachaWord(keystream+4*i,x[i]);
+  }
   /*
     Reset registers.
   */
-  x0=0;  x1=0;  x2=0;  x3=0;  x4=0;  x5=0;  x6=0;  x7=0;
-  x8=0;  x9=0; x10=0; x11=0; x12=0; x13=0; x14=0; x15=0;
+  (void) ResetWizardMemory(x,0,sizeof(x));
 }
-
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   E n c i p h e r C h a c h a B l o c k                                     %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  EncipherChachaBlock() is the ChaCha20 block function used as the keystream
+%  generator of the CTR, CFB, and OFB cipher modes.  The last 16 bytes of the
+%  input block (the low-order end of the counter that the CTR mode increments)
+%  supply state words 12-15, the block counter and nonce of RFC 8439, and the
+%  output is the 64-byte ChaCha20 keystream block for that counter and nonce.
+%
+%  ChaCha20 is a stream cipher, not a block cipher: this function has no
+%  inverse, so it cannot be used with the CBC or ECB modes.
+%
+%  The format of the EncipherChachaBlock method is:
+%
+%      void EncipherChachaBlock(ChachaInfo *chacha_info,
+%        const unsigned char *plaintext,unsigned char *ciphertext)
+%
+%  A description of each parameter follows:
+%
+%    o chacha_info: The cipher context.
+%
+%    o plaintext: The counter block.
+%
+%    o ciphertext: The keystream block.
+%
+*/
+WizardExport void EncipherChachaBlock(ChachaInfo *chacha_info,
+  const unsigned char *plaintext,unsigned char *ciphertext)
+{
+  unsigned int
+    state[16];
+
+  ssize_t
+    i;
+
+  for (i=0; i < 12; i++)
+    state[i]=chacha_info->key[i];
+  state[12]=PushChachaWord(plaintext+48);
+  state[13]=PushChachaWord(plaintext+52);
+  state[14]=PushChachaWord(plaintext+56);
+  state[15]=PushChachaWord(plaintext+60);
+  ChachaRounds(state,ciphertext);
+  (void) ResetWizardMemory(state,0,sizeof(state));
+}
+
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %                                                                             %

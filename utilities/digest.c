@@ -117,17 +117,11 @@ static void DigestUsage()
 static WizardBooleanType AuthenticateDigest(int argc,char **argv,
   ExceptionInfo *exception)
 {
-#define DestroyDigest() \
-{ \
-  for (i=0; i < (ssize_t) argc; i++) \
-    argv[i]=DestroyString(argv[i]); \
-}
 #define ThrowDigestException(asperity,tag,context) \
 { \
   (void) ThrowWizardException(exception,GetWizardModule(),asperity,tag, \
     context); \
-  DestroyDigest(); \
-  return(WizardFalse); \
+  return(WizardFalse);  /* DigestCommand() releases argv */ \
 }
 
   BlobInfo
@@ -139,6 +133,7 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
     *create_date,
     date[WizardPathExtent],
     *digest,
+    *hex_digest,
     key[WizardPathExtent],
     *message,
     *modify_date,
@@ -171,7 +166,7 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
   WizardBooleanType
     status;
 
-  status=WizardFalse;
+  status=WizardTrue;
   authenticate_blob=OpenBlob(argv[argc-1],WriteBinaryBlobMode,WizardTrue,
     exception);
   if (authenticate_blob == (BlobInfo *) NULL)
@@ -342,18 +337,24 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
                 if (LocaleCompare(key,"digest:create-date") == 0)
                   {
                     StripString(options);
+                    if (create_date != (char *) NULL)
+                      create_date=DestroyString(create_date);
                     create_date=ConstantString(options);
                     break;
                   }
                 if (LocaleCompare(key,"digest:modify-date") == 0)
                   {
                     StripString(options);
+                    if (modify_date != (char *) NULL)
+                      modify_date=DestroyString(modify_date);
                     modify_date=ConstantString(options);
                     break;
                   }
                 if (LocaleCompare(key,"digest:timestamp") == 0)
                   {
                     StripString(options);
+                    if (timestamp != (char *) NULL)
+                      timestamp=DestroyString(timestamp);
                     timestamp=ConstantString(options);
                     break;
                   }
@@ -368,6 +369,8 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
                       break;
                     hash=(HashType) algorithm;
                     StripString(options);
+                    if (digest != (char *) NULL)
+                      digest=DestroyString(digest);
                     digest=ConstantString(options);
                     break;
                   }
@@ -414,7 +417,10 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
                     content_blob=OpenBlob(path,ReadBinaryBlobMode,WizardFalse,
                       exception);
                     if (content_blob == (BlobInfo *) NULL)
-                      break;
+                      {
+                        status=WizardFalse;
+                        break;
+                      }
                     /*
                       Compute content message digest and verify.
                     */
@@ -422,6 +428,7 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
                     InitializeHash(hash_info);
                     for (content=AcquireStringInfo(WizardMaxBufferExtent); ; )
                     {
+                      SetStringInfoLength(content,WizardMaxBufferExtent);
                       count=ReadBlobChunk(content_blob,WizardMaxBufferExtent,
                         GetStringInfoDatum(content));
                       if (count <= 0)
@@ -432,10 +439,13 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
                     }
                     FinalizeHash(hash_info);
                     content=DestroyStringInfo(content);
-                    if (strcmp(digest,GetHashHexDigest(hash_info)) != 0)
+                    hex_digest=GetHashHexDigest(hash_info);
+                    if (strcmp(digest,hex_digest) != 0)
                       {
                         char
                           algorithm[WizardPathExtent];
+
+                        status=WizardFalse;
 
                         message=AcquireString("Path: ");
                         (void) ConcatenateString(&message,path);
@@ -461,14 +471,14 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
                           WizardPathExtent,date);
                         (void) ConcatenateString(&message,date);
                         (void) ConcatenateString(&message,"):\n    ");
-                        (void) ConcatenateString(&message,GetHashHexDigest(
-                          hash_info));
+                        (void) ConcatenateString(&message,hex_digest);
                         (void) ConcatenateString(&message,"\n");
                         count=WriteBlobString(authenticate_blob,message);
                         if (count != (ssize_t) strlen(message))
                           ThrowFileException(exception,FileError,argv[argc-1]);
                         message=DestroyString(message);
                       }
+                    hex_digest=DestroyString(hex_digest);
                     hash_info=DestroyHashInfo(hash_info);
                     if (CloseBlob(content_blob) == WizardFalse)
                       ThrowFileException(exception,FileError,argv[i]);
@@ -484,9 +494,10 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
           c=ReadBlobByte(digest_blob);
       }
       options=DestroyString(options);
-      if (CloseBlob(digest_blob) == WizardFalse)
-        ThrowFileException(exception,FileError,argv[i]);
     }
+    if (CloseBlob(digest_blob) == WizardFalse)
+      ThrowFileException(exception,FileError,argv[i]);
+    digest_blob=DestroyBlob(digest_blob);
     if (path != (char *) NULL)
       path=DestroyString(path);
     if (digest != (char *) NULL)
@@ -510,6 +521,21 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
 WizardExport WizardBooleanType DigestCommand(int argc,char **argv,
   ExceptionInfo *exception)
 {
+#undef ThrowDigestException
+#define DestroyDigest() \
+{ \
+  for (i=0; i < (ssize_t) argc; i++) \
+    argv[i]=DestroyString(argv[i]); \
+  argv=(char **) RelinquishWizardMemory(argv); \
+}
+#define ThrowDigestException(asperity,tag,context) \
+{ \
+  (void) ThrowWizardException(exception,GetWizardModule(),asperity,tag, \
+    context); \
+  DestroyDigest(); \
+  return(WizardFalse); \
+}
+
   BlobInfo
     *content_blob,
     *digest_blob;
@@ -720,6 +746,7 @@ WizardExport WizardBooleanType DigestCommand(int argc,char **argv,
     extent=0;
     for (content=AcquireStringInfo(WizardMaxBufferExtent); ; )
     {
+      SetStringInfoLength(content,WizardMaxBufferExtent);
       count=ReadBlobChunk(content_blob,WizardMaxBufferExtent,GetStringInfoDatum(
         content));
       if (count <= 0)
@@ -855,7 +882,8 @@ static int WizardMain(int argc,char **argv)
     if ((status == WizardFalse) ||
         (GetExceptionSeverity(exception) != UndefinedException))
       {
-        if ((GetExceptionSeverity(exception) < ErrorException) &&
+        if ((GetExceptionSeverity(exception) != UndefinedException) &&
+            (GetExceptionSeverity(exception) < ErrorException) &&
             (regard_warnings == WizardFalse))
           status=WizardTrue;
         CatchException(exception);

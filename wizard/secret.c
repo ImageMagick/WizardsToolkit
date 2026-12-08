@@ -208,7 +208,8 @@ WizardExport WizardBooleanType AuthenticateSecretKey(SecretInfo *secret_info,
 
   StringInfo
     *digest,
-    *phrase;
+    *phrase,
+    *wrap_key;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,secret_info != (SecretInfo *) NULL);
@@ -226,7 +227,11 @@ WizardExport WizardBooleanType AuthenticateSecretKey(SecretInfo *secret_info,
     phrase=FileToStringInfo(secret_info->passphrase,~0,exception);
   if (phrase == (StringInfo *) NULL)
     return(WizardFalse);
-  SetCipherKey(secret_info->cipher_info,phrase);
+  wrap_key=DerivePassphraseKey(phrase,GetKeyringNonce(
+    secret_info->keyring_info),PassphraseKeyIterations,PassphraseKeyLength);
+  SetCipherKey(secret_info->cipher_info,wrap_key);
+  ResetStringInfo(wrap_key);
+  wrap_key=DestroyStringInfo(wrap_key);
   SetCipherNonce(secret_info->cipher_info,GetKeyringNonce(
     secret_info->keyring_info));
   if (secret_info->key != (StringInfo *) NULL)
@@ -330,14 +335,19 @@ WizardExport WizardBooleanType GenerateSecretKey(SecretInfo *secret_info,
 
   StringInfo
     *key,
-    *phrase;
+    *phrase,
+    *wrap_key;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,secret_info != (SecretInfo *) NULL);
   WizardAssert(AuthenticateDomain,secret_info->signature == WizardSignature);
   WizardAssert(AuthenticateDomain,exception != (ExceptionInfo *) NULL);
   if ((secret_info->key_length == 0) || ((secret_info->key_length % 8) != 0))
-    return(WizardFalse);
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),OptionError,
+        "invalid key length: %.17g bits",(double) secret_info->key_length);
+      return(WizardFalse);
+    }
   if (secret_info->passphrase == (char *) NULL)
     phrase=GetPassphrase(exception);
   else
@@ -374,7 +384,11 @@ WizardExport WizardBooleanType GenerateSecretKey(SecretInfo *secret_info,
   sans=DestroyExceptionInfo(sans);
   SetKeyringKey(secret_info->keyring_info,secret_info->key);
   SetKeyringNonce(secret_info->keyring_info,secret_info->nonce);
-  SetCipherKey(secret_info->cipher_info,phrase);
+  wrap_key=DerivePassphraseKey(phrase,GetKeyringNonce(
+    secret_info->keyring_info),PassphraseKeyIterations,PassphraseKeyLength);
+  SetCipherKey(secret_info->cipher_info,wrap_key);
+  ResetStringInfo(wrap_key);
+  wrap_key=DestroyStringInfo(wrap_key);
   SetCipherNonce(secret_info->cipher_info,GetKeyringNonce(
     secret_info->keyring_info));
   key=CloneStringInfo(GetKeyringKey(secret_info->keyring_info));

@@ -19,13 +19,14 @@ For more information about the encipher command, point your browser to file://@D
   -hmac hash           ensure message integrity with this hash
   -key hash            strengthen the key with this hash
   -key-length value    cipher key length in bits: 256, 512, 1024, or 2048
-  -keyring filename    get private key from this keyring
+  -keyring filename    add secret key to this keyring
   -level value         entropy level: 1 (less entropy) to 9 (more entropy)
   -list type           print a list of supported option arguments
   -log format          format of debugging information
   -mode type           mode of enciphering
   -passphrase filename get the passphrase from this file
   -properties filename cipher properties to/from this file
+  -public-key filename encipher for the owner of this ML-KEM-1024 key
   -random hash         strengthen random data with this hash
   -true-random         strengthen enciphering with true random numbers
   -verbose             print detailed information about the secure content

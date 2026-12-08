@@ -112,13 +112,14 @@ static void EncipherUsage()
       "-hmac hash           ensure message integrity with this hash",
       "-key hash            strengthen the key with this hash",
       "-key-length value    cipher key length in bits: 256, 512, 1024, or 2048",
-      "-keyring filename    get private key from this keyring",
+      "-keyring filename    add secret key to this keyring",
       "-level value         entropy level: 1 (less entropy) to 9 (more entropy)",
       "-list type           print a list of supported option arguments",
       "-log format          format of debugging information",
       "-mode type           mode of enciphering",
       "-passphrase filename get the passphrase from this file",
       "-properties filename put cipher properties to this file",
+      "-public-key filename encipher for the owner of this ML-KEM-1024 key",
       "-random hash         strengthen random data with this hash",
       "-true-random         strengthen enciphering with true random numbers",
       "-verbose             print detailed information about the secure content",
@@ -256,9 +257,6 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
               ThrowCipherException(OptionFatalError,"unrecognized "
                 "authentication method: `%s'",argv[i]);
             content_info->authenticate_method=(AuthenticateMethod) method;
-            if (method == PublicAuthenticateMethod)
-              ThrowCipherException(OptionFatalError,"Public authentication "
-                "method not available yet: `%s'",argv[i]);
             break;
           }
         ThrowCipherException(OptionFatalError,"unrecognized option: `%s'",
@@ -405,7 +403,12 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing key length: `%s'",
                 option);
             content_info->key_length=(unsigned int) StringToDouble(
-              option,(char **) NULL);
+              argv[i],(char **) NULL);
+            if ((content_info->key_length < 256) ||
+                (content_info->key_length > 2048) ||
+                ((content_info->key_length % 8) != 0))
+              ThrowCipherException(OptionError,"invalid key length (expecting "
+                "256, 512, 1024, or 2048): `%s'",argv[i]);
             break;
           }
         if (LocaleCompare("keyring",option+1) == 0)
@@ -528,6 +531,18 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
             content_info->properties=ConstantString(argv[i]);
             break;
           }
+        if (LocaleCompare("public-key",option+1) == 0)
+          {
+            if (*option == '+')
+              break;
+            i++;
+            if (i == (ssize_t) argc)
+              ThrowCipherException(OptionError,"missing public key filename: "
+                "`%s'",option);
+            content_info->public_key=ConstantString(argv[i]);
+            content_info->authenticate_method=PublicAuthenticateMethod;
+            break;
+          }
         ThrowCipherException(OptionFatalError,"unrecognized option: `%s'",
           option);
         break;
@@ -623,10 +638,21 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
   const char *plain_filename,const char *cipher_filename,
   const WizardBooleanType compress,ExceptionInfo *exception)
 {
+#define RemoveCiphertext() \
+{ \
+  if (content_info->cipherblob != (BlobInfo *) NULL) \
+    { \
+      (void) CloseBlob(content_info->cipherblob); \
+      content_info->cipherblob=DestroyBlob(content_info->cipherblob); \
+      if (strcmp(cipher_filename,"-") != 0) \
+        (void) remove(cipher_filename); \
+    } \
+}
 #define ThrowEncipherContentException(asperity,tag,context) \
 { \
   (void) ThrowWizardException(exception,GetWizardModule(),asperity, \
     tag,context,strerror(errno)); \
+  RemoveCiphertext(); \
   return(WizardFalse); \
 }
 
@@ -649,19 +675,41 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
 
   size_t
     blocksize,
-    length,
-    pad;
+    length;
+
+  size_t
+    chunk;
 
   ssize_t
-    count;
+    count,
+    extent;
 
   StringInfo
     *ciphertext,
-    *plaintext;
+    *next,
+    *nonce,
+    *plaintext,
+    *swap;
 
   WizardBooleanType
     status;
 
+  if ((content_info->chunksize == 0) ||
+      (content_info->chunksize > MaxCipherChunksize))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),OptionError,
+        "chunk size must be between 1 and %lu bytes: `%s'",(unsigned long)
+        MaxCipherChunksize,plain_filename);
+      return(WizardFalse);
+    }
+  if ((content_info->cipher == ChachaCipher) &&
+      ((content_info->mode == CBCMode) || (content_info->mode == ECBMode)))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),OptionError,
+        "the Chacha stream cipher requires the CTR, CFB, or OFB mode: `%s'",
+        plain_filename);
+      return(WizardFalse);
+    }
   /*
     Open plaintext and ciphertext content files.
   */
@@ -681,13 +729,23 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
   if (content_info->passphrase != (char *) NULL)
     SetAuthenticatePassphrase(content_info->authenticate_info,
       content_info->passphrase);
+  if (content_info->public_key != (char *) NULL)
+    SetAuthenticatePublicKey(content_info->authenticate_info,
+      content_info->public_key);
   SetAuthenticateKeyLength(content_info->authenticate_info,
     content_info->key_length);
   status=GenerateAuthenticateKey(content_info->authenticate_info,exception);
   if (status == WizardFalse)
-    return(WizardFalse);
+    {
+      RemoveCiphertext();
+      return(WizardFalse);
+    }
   content_info->id=StringInfoToHexString(GetAuthenticateId(
     content_info->authenticate_info));
+  if (GetAuthenticateEncapsulation(content_info->authenticate_info) !=
+      (const StringInfo *) NULL)
+    content_info->encapsulation=StringInfoToHexString(
+      GetAuthenticateEncapsulation(content_info->authenticate_info));
   SetCipherKey(content_info->cipher_info,GetAuthenticateKey(
     content_info->authenticate_info));
   content_info->nonce=StringInfoToHexString(GetCipherNonce(
@@ -726,6 +784,12 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
   (void) FormatLocaleString(message,WizardPathExtent,
     "    <cipher:id>%s</cipher:id>\n",content_info->id);
   (void) ConcatenateString(&cipher_rdf,message);
+  if (content_info->encapsulation != (char *) NULL)
+    {
+      (void) ConcatenateString(&cipher_rdf,"    <cipher:encapsulation>");
+      (void) ConcatenateString(&cipher_rdf,content_info->encapsulation);
+      (void) ConcatenateString(&cipher_rdf,"</cipher:encapsulation>\n");
+    }
   (void) FormatLocaleString(message,WizardPathExtent,
     "    <cipher:key-hash>%s</cipher:key-hash>\n",WizardOptionToMnemonic(
     WizardHashOptions,content_info->key_hash));
@@ -779,6 +843,9 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
   UpdateHash(hash_info,plaintext);
   plaintext=DestroyStringInfo(plaintext);
   FinalizeHash(hash_info);
+  if (content_info->digest != (StringInfo *) NULL)
+    content_info->digest=DestroyStringInfo(content_info->digest);
+  content_info->digest=CloneStringInfo(GetHashDigest(hash_info));
   digest=GetHashHexDigest(hash_info);
   length=(size_t) FormatLocaleString(message,WizardPathExtent,
     "<?cipherpacket digest=\"%s\" bytes=\"%u\"?>\n",digest,(unsigned int)
@@ -815,7 +882,10 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
     ThrowEncipherContentException(FileError,
       "unable to write cipher properties `%s': `%s'",cipher_filename);
   /*
-    Encipher plaintext.
+    Encipher plaintext (cipher protocol 1.1).  Every chunk is enciphered under
+    its own nonce and carries its own padding (except in CFB mode); its HMAC
+    binds the cipher properties, the chunk number, and the final-chunk flag.
+    Reading one chunk ahead tells us which chunk is the last.
   */
   if (content_info->hmac != NoHash)
     content_info->hmac_info=AcquireHMACInfo(content_info->hmac);
@@ -823,22 +893,40 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
   if (content_info->entropy != NoEntropy)
     content_info->entropy_info=AcquireEntropyInfo(content_info->entropy,
       content_info->level);
-  pad=0;
   blocksize=GetCipherBlocksize(content_info->cipher_info);
-  ciphertext=(StringInfo *) NULL;
-  for (plaintext=AcquireStringInfo(content_info->chunksize); ; )
+  nonce=CloneStringInfo(GetCipherNonce(content_info->cipher_info));
+  plaintext=AcquireStringInfo(content_info->chunksize);
+  next=AcquireStringInfo(content_info->chunksize);
+  extent=ReadBlobChunk(content_info->plainblob,content_info->chunksize,
+    GetStringInfoDatum(plaintext));
+  if (extent < 0)
+    ThrowEncipherContentException(FileError,"unable to read plaintext `%s': "
+      "`%s'",plain_filename);
+  for (chunk=0; ; chunk++)
   {
-    SetStringInfoLength(plaintext,content_info->chunksize);
-    count=ReadBlobChunk(content_info->plainblob,content_info->chunksize,
-      GetStringInfoDatum(plaintext));
-    if (count <= 0)
-      break;
-    length=(size_t) count;
+    StringInfo
+      *chunk_nonce;
+
+    WizardBooleanType
+      final;
+
+    length=(size_t) extent;
     SetStringInfoLength(plaintext,length);
+    SetStringInfoLength(next,content_info->chunksize);
+    extent=ReadBlobChunk(content_info->plainblob,content_info->chunksize,
+      GetStringInfoDatum(next));
+    if (extent < 0)
+      ThrowEncipherContentException(FileError,"unable to read plaintext `%s': "
+        "`%s'",plain_filename);
+    final=extent == 0 ? WizardTrue : WizardFalse;
+    chunk_nonce=AcquireChunkNonce(nonce,chunk);
+    SetCipherNonce(content_info->cipher_info,chunk_nonce);
+    chunk_nonce=DestroyStringInfo(chunk_nonce);
     if (content_info->hmac != NoHash)
       {
-        ConstructHMAC(content_info->hmac_info,GetAuthenticateKey(
-          content_info->authenticate_info),plaintext);
+        ConstructChunkHMAC(content_info->hmac_info,GetAuthenticateKey(
+          content_info->authenticate_info),content_info->digest,chunk,final,
+          plaintext);
         hmac=GetHMACDigest(content_info->hmac_info);
         count=WriteBlobChunk(content_info->cipherblob,GetStringInfoLength(hmac),
           GetStringInfoDatum(hmac));
@@ -848,53 +936,53 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
       }
     if (content_info->entropy != NoEntropy)
       {
-        status=IncreaseEntropy(content_info->entropy_info,plaintext,exception);
-        chaos=GetEntropyChaos(content_info->entropy_info);
-        if (status == WizardFalse)
-          ThrowEncipherContentException(FileError,"unable to increase entropy "
-            "`%s': `%s'",cipher_filename);
-        if (GetStringInfoLength(chaos) > length)
-          count=WriteBlobByte(content_info->cipherblob,(unsigned char)
-            NoEntropy);
-        else
+        EntropyType
+          entropy;
+
+        entropy=NoEntropy;
+        if (length != 0)
           {
-            SetStringInfo(plaintext,chaos);
-            SetRandomKey(content_info->random_info,length-GetStringInfoLength(
-              chaos),GetStringInfoDatum(plaintext)+GetStringInfoLength(chaos));
-            count=WriteBlobByte(content_info->cipherblob,(unsigned char)
-              content_info->entropy);
+            status=IncreaseEntropy(content_info->entropy_info,plaintext,
+              exception);
+            if (status == WizardFalse)
+              {
+                (void) ThrowWizardException(exception,GetWizardModule(),
+                  EntropyError,"unable to increase entropy `%s'",
+                  cipher_filename);
+                RemoveCiphertext();
+                return(WizardFalse);
+              }
+            chaos=GetEntropyChaos(content_info->entropy_info);
+            if (GetStringInfoLength(chaos) <= length)
+              {
+                SetStringInfo(plaintext,chaos);
+                SetRandomKey(content_info->random_info,length-
+                  GetStringInfoLength(chaos),GetStringInfoDatum(plaintext)+
+                  GetStringInfoLength(chaos));
+                entropy=content_info->entropy;
+              }
           }
+        count=WriteBlobByte(content_info->cipherblob,(unsigned char) entropy);
         if (count != 1)
           ThrowEncipherContentException(FileError,"unable to write ciphertext "
             "`%s': `%s'",cipher_filename);
       }
     ciphertext=EncipherCipher(content_info->cipher_info,plaintext);
     if (content_info->mode != CFBMode)
-      {
-        pad=blocksize-length % blocksize;
-        if (pad != blocksize)
-          length+=pad;
-      }
+      length+=blocksize-length % blocksize;  /* 1 to blocksize pad bytes */
     count=WriteBlobChunk(content_info->cipherblob,length,GetStringInfoDatum(
       ciphertext));
     if (count != (ssize_t) length)
       ThrowEncipherContentException(FileError,"unable to write ciphertext "
         "`%s': `%s'",cipher_filename);
-    if (SyncBlob(content_info->cipherblob) != WizardFalse)
-      ThrowEncipherContentException(FileError,"unable to sync ciphertext `%s': "
-        "`%s'",cipher_filename);
+    if (final != WizardFalse)
+      break;
+    swap=plaintext;
+    plaintext=next;
+    next=swap;
   }
-  if ((content_info->mode != CFBMode) && (pad == blocksize))
-    {
-      /*
-        Cryptographic padding.
-      */
-      count=WriteBlobChunk(content_info->cipherblob,blocksize,
-        GetStringInfoDatum(ciphertext)+length);
-      if (count != (ssize_t) blocksize)
-        ThrowEncipherContentException(FileError,"unable to write ciphertext "
-          "`%s': `%s'",cipher_filename);
-    }
+  nonce=DestroyStringInfo(nonce);
+  next=DestroyStringInfo(next);
   if (CloseBlob(content_info->cipherblob) == WizardFalse)
     ThrowFileException(exception,FileError,content_info->content);
   if (CloseBlob(content_info->plainblob) == WizardFalse)
@@ -968,7 +1056,8 @@ static int WizardMain(int argc,char **argv)
     if ((status == WizardFalse) ||
         (GetExceptionSeverity(exception) != UndefinedException))
       {
-        if ((GetExceptionSeverity(exception) < ErrorException) &&
+        if ((GetExceptionSeverity(exception) != UndefinedException) &&
+            (GetExceptionSeverity(exception) < ErrorException) &&
             (regard_warnings == WizardFalse))
           status=WizardTrue;
         CatchException(exception);

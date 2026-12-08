@@ -97,9 +97,13 @@ static void KeyringUsage()
     {
       "-debug events        display copious debugging information",
       "-export id           export a key from your keyring",
+      "-generate            generate an ML-KEM-1024 public/private key pair",
       "-help                print program options",
+      "-key hash            derive the private key wrapping key with this hash",
+      "-keyring filename    add the private key to this keyring",
       "-list type           print a list of supported option arguments",
       "-log format          format of debugging information",
+      "-passphrase filename get the passphrase from this file",
       "-version             print version information",
       (char *) NULL
     };
@@ -114,6 +118,8 @@ static void KeyringUsage()
     GetClientName());
   (void) fprintf(stdout,"       %s [options ...] -export id [ keyring ...] "
     "keyring.xdm\n",GetClientName());
+  (void) fprintf(stdout,"       %s [options ...] -generate public.key\n",
+    GetClientName());
   (void) fprintf(stdout,"\nWhere options include:\n");
   for (p=options; *p != (char *) NULL; p++)
     (void) fprintf(stdout,"  %s\n",*p);
@@ -152,6 +158,9 @@ WizardExport WizardBooleanType ExportKeyring(int argc,char **argv,
   KeyringInfo
     *keyring_info;
 
+  size_t
+    sources;
+
   ssize_t
     i;
 
@@ -167,6 +176,7 @@ WizardExport WizardBooleanType ExportKeyring(int argc,char **argv,
   status=WizardFalse;
   keyring=(const char *) NULL;
   id=(StringInfo *) NULL;
+  sources=0;
   filename=argv[argc-1];
   for (i=1; i < (ssize_t) (argc-1); i++)
   {
@@ -205,6 +215,8 @@ WizardExport WizardBooleanType ExportKeyring(int argc,char **argv,
               if (i == (ssize_t) argc)
                 ThrowKeyringException(OptionError,"missing key id: `%s'",
                   option);
+              if (id != (StringInfo *) NULL)
+                id=DestroyStringInfo(id);
               id=HexStringToStringInfo(argv[i]);
               break;
             }
@@ -283,36 +295,250 @@ WizardExport WizardBooleanType ExportKeyring(int argc,char **argv,
           break;
         }
       }
-    /*
-      Export key from keyring.
-    */
+    else
+      sources++;  /* a source keyring */
+  }
+  if (id == (StringInfo *) NULL)
+    ThrowKeyringException(OptionError,"missing key id: `%s'",filename);
+  /*
+    Export the key from the first source keyring that holds it (the default
+    keyring when none is named) and import it into the destination keyring.
+  */
+  keyring_info=(KeyringInfo *) NULL;
+  for (i=1; i < (ssize_t) (argc-1); i++)
+  {
+    option=argv[i];
+    if (IsWizardOption(option) != WizardFalse)
+      {
+        if ((LocaleCompare("debug",option+1) == 0) ||
+            (LocaleCompare("export",option+1) == 0) ||
+            (LocaleCompare("list",option+1) == 0) ||
+            (LocaleCompare("log",option+1) == 0))
+          i++;  /* skip the option argument */
+        continue;
+      }
+    keyring=option;
     keyring_info=AcquireKeyringInfo(keyring);
     SetKeyringId(keyring_info,id);
-    if (ExportKeyringKey(keyring_info,exception) == WizardFalse)
-      {
-        char
-          *hex_id;
-
-        hex_id=StringInfoToHexString(id);
-        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
-          "no such key `%s': `%s'",hex_id,keyring == (const char *) NULL ? "" :
-          keyring);
-        hex_id=DestroyString(hex_id);
-      }
-    else
-      {
-        SetKeyringPath(keyring_info,filename);
-        status=ImportKeyringKey(keyring_info,exception);
-      }
-    id=DestroyStringInfo(id);
+    if (ExportKeyringKey(keyring_info,exception) != WizardFalse)
+      break;
     keyring_info=DestroyKeyringInfo(keyring_info);
   }
+  if ((keyring_info == (KeyringInfo *) NULL) && (sources == 0))
+    {
+      keyring_info=AcquireKeyringInfo((const char *) NULL);
+      SetKeyringId(keyring_info,id);
+      if (ExportKeyringKey(keyring_info,exception) == WizardFalse)
+        keyring_info=DestroyKeyringInfo(keyring_info);
+    }
+  if ((keyring_info == (KeyringInfo *) NULL) &&
+      (GetExceptionSeverity(exception) < ErrorException))
+    {
+      char
+        *hex_id;
+
+      hex_id=StringInfoToHexString(id);
+      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
+        "no such key `%s'",hex_id);
+      hex_id=DestroyString(hex_id);
+    }
+  if (keyring_info != (KeyringInfo *) NULL)
+    {
+      SetKeyringPath(keyring_info,filename);
+      status=ImportKeyringKey(keyring_info,exception);
+      keyring_info=DestroyKeyringInfo(keyring_info);
+    }
+  id=DestroyStringInfo(id);
   /*
     Free resources.
   */
   DestroyKeyring();
   return(status);
 }
+
+WizardExport WizardBooleanType GenerateKeyring(int argc,char **argv,
+  ExceptionInfo *exception)
+{
+#undef DestroyKeyring
+#undef ThrowKeyringException
+#define DestroyKeyring() \
+{ \
+  if (keyring != (char *) NULL) \
+    keyring=DestroyString(keyring); \
+  if (passphrase != (char *) NULL) \
+    passphrase=DestroyString(passphrase); \
+  for (i=0; i < (ssize_t) argc; i++) \
+    argv[i]=DestroyString(argv[i]); \
+  argv=(char **) RelinquishWizardMemory(argv); \
+}
+#define ThrowKeyringException(asperity,tag,context) \
+{ \
+  (void) ThrowWizardException(exception,GetWizardModule(),asperity,tag, \
+    context); \
+  DestroyKeyring(); \
+  return(WizardFalse); \
+}
+
+  AuthenticateInfo
+    *authenticate_info;
+
+  char
+    *hex_id,
+    *keyring,
+    *passphrase;
+
+  const char
+    *filename,
+    *option;
+
+  HashType
+    key_hash;
+
+  ssize_t
+    i,
+    type;
+
+  WizardBooleanType
+    status;
+
+  /*
+    Parse command-line options.
+  */
+  keyring=(char *) NULL;
+  passphrase=(char *) NULL;
+  key_hash=SHA2256Hash;
+  filename=argv[argc-1];
+  for (i=1; i < (ssize_t) (argc-1); i++)
+  {
+    option=argv[i];
+    if (IsWizardOption(option) == WizardFalse)
+      ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
+        option);
+    switch (*(option+1))
+    {
+      case 'd':
+      {
+        if (LocaleCompare(option,"-debug") == 0)
+          {
+            LogEventType
+              event_mask;
+
+            i++;
+            if (i == (ssize_t) (argc-1))
+              ThrowKeyringException(OptionError,"missing log event mask: "
+                "`%s'",option);
+            event_mask=SetLogEventMask(argv[i]);
+            if (event_mask == UndefinedEvents)
+              ThrowKeyringException(OptionFatalError,"unrecognized log event "
+                "type: `%s'",argv[i]);
+            break;
+          }
+        ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+      case 'g':
+      {
+        if (LocaleCompare("generate",option+1) == 0)
+          break;
+        ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+      case 'k':
+      {
+        if (LocaleCompare("key",option+1) == 0)
+          {
+            i++;
+            if (i == (ssize_t) (argc-1))
+              ThrowKeyringException(OptionError,"missing key hash: `%s'",
+                option);
+            type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
+            if (type < 0)
+              ThrowKeyringException(OptionFatalError,"unrecognized key hash: "
+                "`%s'",argv[i]);
+            key_hash=(HashType) type;
+            break;
+          }
+        if (LocaleCompare("keyring",option+1) == 0)
+          {
+            i++;
+            if (i == (ssize_t) (argc-1))
+              ThrowKeyringException(OptionError,"missing keyring filename: "
+                "`%s'",option);
+            if (keyring != (char *) NULL)
+              keyring=DestroyString(keyring);
+            keyring=ConstantString(argv[i]);
+            break;
+          }
+        ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+      case 'l':
+      {
+        if (LocaleCompare("log",option+1) == 0)
+          {
+            i++;
+            if ((i == (ssize_t) (argc-1)) ||
+                (strchr(argv[i],'%') == (char *) NULL))
+              ThrowKeyringException(OptionFatalError,"missing argument: `%s'",
+                option);
+            break;
+          }
+        ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+      case 'p':
+      {
+        if (LocaleCompare("passphrase",option+1) == 0)
+          {
+            i++;
+            if (i == (ssize_t) (argc-1))
+              ThrowKeyringException(OptionError,"missing passphrase filename: "
+                "`%s'",option);
+            if (passphrase != (char *) NULL)
+              passphrase=DestroyString(passphrase);
+            passphrase=ConstantString(argv[i]);
+            break;
+          }
+        ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+      default:
+      {
+        ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+    }
+  }
+  if (IsWizardOption(filename) != WizardFalse)
+    ThrowKeyringException(OptionError,"missing public key filename: `%s'",
+      filename);
+  /*
+    Generate the key pair: the private key goes to the keyring, the public key
+    to the named file.
+  */
+  authenticate_info=AcquireAuthenticateInfo(PublicAuthenticateMethod,keyring,
+    key_hash);
+  if (passphrase != (char *) NULL)
+    SetAuthenticatePassphrase(authenticate_info,passphrase);
+  status=GenerateAuthenticateKeyPair(authenticate_info,filename,exception);
+  if (status != WizardFalse)
+    {
+      hex_id=StringInfoToHexString(GetAuthenticateId(authenticate_info));
+      (void) fprintf(stdout,"%s  %s\n",hex_id,filename);
+      hex_id=DestroyString(hex_id);
+    }
+  authenticate_info=DestroyAuthenticateInfo(authenticate_info);
+  DestroyKeyring();
+  return(status);
+}
+#undef DestroyKeyring
+#undef ThrowKeyringException
 
 WizardExport WizardBooleanType KeyringCommand(int argc,char **argv,
   ExceptionInfo *exception)
@@ -375,11 +601,9 @@ WizardExport WizardBooleanType KeyringCommand(int argc,char **argv,
   {
     option=argv[i];
     if (LocaleCompare(option+1,"export") == 0)
-      {
-        status=ExportKeyring(argc,argv,exception);
-        DestroyKeyring();
-        return(status);
-      }
+      return(ExportKeyring(argc,argv,exception));  /* it releases argv */
+    if (LocaleCompare(option+1,"generate") == 0)
+      return(GenerateKeyring(argc,argv,exception));
   }
   keyring_blob=OpenBlob(argv[argc-1],WriteBinaryBlobMode,WizardTrue,exception);
   if (keyring_blob == (BlobInfo *) NULL)
@@ -494,6 +718,7 @@ WizardExport WizardBooleanType KeyringCommand(int argc,char **argv,
   (void) WriteBlobString(keyring_blob,"</rdf:RDF>\n");
   if (CloseBlob(keyring_blob) == WizardFalse)
     status=WizardFalse;
+  keyring_blob=DestroyBlob(keyring_blob);
   /*
     Free resources.
   */
@@ -566,7 +791,8 @@ static int WizardMain(int argc,char **argv)
     if ((status == WizardFalse) ||
         (GetExceptionSeverity(exception) != UndefinedException))
       {
-        if ((GetExceptionSeverity(exception) < ErrorException) &&
+        if ((GetExceptionSeverity(exception) != UndefinedException) &&
+            (GetExceptionSeverity(exception) < ErrorException) &&
             (regard_warnings == WizardFalse))
           status=WizardTrue;
         CatchException(exception);

@@ -23,7 +23,11 @@ extern "C" {
 #endif
 
 #define CipherProtocolMajor  1
-#define CipherProtocolMinor  0 
+#define CipherProtocolMinor  1
+/*
+  Chunks are at most 1 GiB, so a chunk never uses 2^32 cipher blocks.
+*/
+#define MaxCipherChunksize  1073741824UL
 
 typedef struct _ContentInfo
 {
@@ -59,7 +63,9 @@ typedef struct _ContentInfo
   char
     *keyring,
     *id,
-    *passphrase;
+    *passphrase,
+    *public_key,
+    *encapsulation;
 
   unsigned int
     key_length;
@@ -101,6 +107,9 @@ typedef struct _ContentInfo
     protocol_major,
     protocol_minor;
 
+  StringInfo
+    *digest;
+
   size_t
     signature;
 } ContentInfo;
@@ -109,7 +118,15 @@ extern WizardExport ContentInfo
   *AcquireContentInfo(void),
   *DestroyContentInfo(ContentInfo *);
 
+extern WizardExport StringInfo
+  *AcquireChunkNonce(const StringInfo *,const size_t);
+
+extern WizardExport void
+  ConstructChunkHMAC(HMACInfo *,const StringInfo *,const StringInfo *,
+    const size_t,const WizardBooleanType,const StringInfo *);
+
 extern WizardExport WizardBooleanType
+  ChunkDigestsEqual(const StringInfo *,const StringInfo *),
   GetContentInfo(ContentInfo *,BlobInfo *,ExceptionInfo *),
   PrintCipherProperties(const ContentInfo *,FILE *);
 

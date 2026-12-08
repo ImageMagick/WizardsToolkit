@@ -72,6 +72,7 @@ UTILITIES_TESTS = \
 	utilities/tests/cipher-info.tap \
 	utilities/tests/decipher.tap \
 	utilities/tests/keyring.tap \
+	utilities/tests/public.tap \
 	utilities/tests/digest.tap
 
 UTILITIES_MANS = \

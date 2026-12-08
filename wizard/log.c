@@ -209,6 +209,9 @@ static LinkedListInfo
 
 static SemaphoreInfo
   *log_semaphore = (SemaphoreInfo *) NULL;
+
+static volatile WizardBooleanType
+  event_logging = WizardFalse;
 
 /*
   Forward declarations.
@@ -654,6 +657,27 @@ WizardExport const char *GetLogName(void)
 %    o exception: Return any errors or warnings in this structure.
 %
 */
+/*
+  CheckEventLogging() caches whether any events are being logged, so that
+  IsEventLogging(), which every LogWizardEvent() call consults, need not lock
+  the log cache.  Call it with the log semaphore held whenever an event mask
+  changes.
+*/
+static void CheckEventLogging(void)
+{
+  const LogInfo
+    *log_info;
+
+  event_logging=WizardFalse;
+  if ((log_cache == (LinkedListInfo *) NULL) ||
+      (IsLinkedListEmpty(log_cache) != WizardFalse))
+    return;
+  log_info=(const LogInfo *) GetValueFromLinkedList(log_cache,0);
+  if ((log_info != (const LogInfo *) NULL) &&
+      (log_info->event_mask != NoEvents))
+    event_logging=WizardTrue;
+}
+
 static WizardBooleanType IsLogCacheInstantiated(ExceptionInfo *exception)
 {
   if (log_cache == (LinkedListInfo *) NULL)
@@ -662,7 +686,10 @@ static WizardBooleanType IsLogCacheInstantiated(ExceptionInfo *exception)
         ActivateSemaphoreInfo(&log_semaphore);
       LockSemaphoreInfo(log_semaphore);
       if (log_cache == (LinkedListInfo *) NULL)
-        log_cache=AcquireLogCache(LogFilename,exception);
+        {
+          log_cache=AcquireLogCache(LogFilename,exception);
+          CheckEventLogging();
+        }
       UnlockSemaphoreInfo(log_semaphore);
     }
   return(log_cache != (LinkedListInfo *) NULL ? WizardTrue : WizardFalse);
@@ -689,21 +716,7 @@ static WizardBooleanType IsLogCacheInstantiated(ExceptionInfo *exception)
 */
 WizardExport WizardBooleanType IsEventLogging(void)
 {
-  const LogInfo
-    *log_info;
-
-  ExceptionInfo
-    *exception;
-
-  if ((log_cache == (LinkedListInfo *) NULL) ||
-      (IsLinkedListEmpty(log_cache) != WizardFalse))
-    return(WizardFalse);
-  exception=AcquireExceptionInfo();
-  log_info=GetLogInfo("*",exception);
-  exception=DestroyExceptionInfo(exception);
-  if (log_info == (LogInfo *) NULL)
-    return(WizardFalse);
-  return(log_info->event_mask != NoEvents ? WizardTrue : WizardFalse);
+  return(event_logging);
 }
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -890,6 +903,7 @@ WizardExport void LogComponentTerminus(void)
   LockSemaphoreInfo(log_semaphore);
   if (log_cache != (LinkedListInfo *) NULL)
     log_cache=DestroyLinkedList(log_cache,DestroyLogElement);
+  event_logging=WizardFalse;
   UnlockSemaphoreInfo(log_semaphore);
   RelinquishSemaphoreInfo(&log_semaphore);
 }
@@ -1828,6 +1842,7 @@ WizardExport LogEventType SetLogEventMask(const char *events)
   log_info->event_mask=(LogEventType) option;
   if (option == -1)
     log_info->event_mask=UndefinedEvents;
+  CheckEventLogging();
   UnlockSemaphoreInfo(log_semaphore);
   return(log_info->event_mask);
 }

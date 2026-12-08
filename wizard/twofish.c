@@ -80,7 +80,7 @@ struct _TwofishInfo
   (value)=(*p++); \
   (value)|=(*p++) << 8; \
   (value)|=(*p++) << 16; \
-  (value)|=(*p++) << 24; \
+  (value)|=((unsigned int) (*p++)) << 24; \
 }
 #define TwofishBlocksize 16
 #define Write32Bits(p,value) \
@@ -176,14 +176,14 @@ WizardExport void DecipherTwofishBlock(TwofishInfo *twofish_info,
   /*
     Exercise 16 deciphering rounds.
   */
-  gamma=ciphertext[0] ^ (ciphertext[1] << 8) ^ (ciphertext[2] << 16) ^
-    (ciphertext[3] << 24) ^ twofish_info->w[4];
-  delta=ciphertext[4] ^ (ciphertext[5] << 8) ^ (ciphertext[6] << 16) ^
-    (ciphertext[7] << 24) ^ twofish_info->w[5];
-  alpha=ciphertext[8] ^ (ciphertext[9] << 8) ^ (ciphertext[10] << 16) ^
-    (ciphertext[11] << 24) ^ twofish_info->w[6];
-  beta=ciphertext[12] ^ (ciphertext[13] << 8) ^ (ciphertext[14] << 16) ^
-    (ciphertext[15] << 24) ^ twofish_info->w[7];
+  gamma=ciphertext[0] ^ ((unsigned int) ciphertext[1] << 8) ^ ((unsigned int) ciphertext[2] << 16) ^
+    ((unsigned int) ciphertext[3] << 24) ^ twofish_info->w[4];
+  delta=ciphertext[4] ^ ((unsigned int) ciphertext[5] << 8) ^ ((unsigned int) ciphertext[6] << 16) ^
+    ((unsigned int) ciphertext[7] << 24) ^ twofish_info->w[5];
+  alpha=ciphertext[8] ^ ((unsigned int) ciphertext[9] << 8) ^ ((unsigned int) ciphertext[10] << 16) ^
+    ((unsigned int) ciphertext[11] << 24) ^ twofish_info->w[6];
+  beta=ciphertext[12] ^ ((unsigned int) ciphertext[13] << 8) ^ ((unsigned int) ciphertext[14] << 16) ^
+    ((unsigned int) ciphertext[15] << 24) ^ twofish_info->w[7];
   DecipherRound(gamma,delta,alpha,beta,15);
   DecipherRound(alpha,beta,gamma,delta,14);
   DecipherRound(gamma,delta,alpha,beta,13);
@@ -311,14 +311,14 @@ WizardExport void EncipherTwofishBlock(TwofishInfo *twofish_info,
   /*
     Exercise 16 enciphering rounds.
   */
-  alpha=plaintext[0] ^ (plaintext[1] << 8) ^ (plaintext[2] << 16) ^
-    (plaintext[3] << 24) ^ twofish_info->w[0];
-  beta=plaintext[4] ^ (plaintext[5] << 8) ^ (plaintext[6] << 16) ^
-    (plaintext[7] << 24) ^ twofish_info->w[1];
-  gamma=plaintext[8] ^ (plaintext[9] << 8) ^ (plaintext[10] << 16) ^
-    (plaintext[11] << 24) ^ twofish_info->w[2];
-  delta=plaintext[12] ^ (plaintext[13] << 8) ^ (plaintext[14] << 16) ^
-    (plaintext[15] << 24) ^ twofish_info->w[3];
+  alpha=plaintext[0] ^ ((unsigned int) plaintext[1] << 8) ^ ((unsigned int) plaintext[2] << 16) ^
+    ((unsigned int) plaintext[3] << 24) ^ twofish_info->w[0];
+  beta=plaintext[4] ^ ((unsigned int) plaintext[5] << 8) ^ ((unsigned int) plaintext[6] << 16) ^
+    ((unsigned int) plaintext[7] << 24) ^ twofish_info->w[1];
+  gamma=plaintext[8] ^ ((unsigned int) plaintext[9] << 8) ^ ((unsigned int) plaintext[10] << 16) ^
+    ((unsigned int) plaintext[11] << 24) ^ twofish_info->w[2];
+  delta=plaintext[12] ^ ((unsigned int) plaintext[13] << 8) ^ ((unsigned int) plaintext[14] << 16) ^
+    ((unsigned int) plaintext[15] << 24) ^ twofish_info->w[3];
   EncipherRound(alpha,beta,gamma,delta,0);
   EncipherRound(gamma,delta,alpha,beta,1);
   EncipherRound(alpha,beta,gamma,delta,2);

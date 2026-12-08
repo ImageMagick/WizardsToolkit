@@ -214,6 +214,9 @@
 				RelativePath="..\wizard\mime.c">
 			</File>
 			<File
+				RelativePath="..\wizard\mlkem.c">
+			</File>
+			<File
 				RelativePath="..\wizard\nt-base.c">
 			</File>
 			<File
@@ -221,6 +224,9 @@
 			</File>
 			<File
 				RelativePath="..\wizard\passphrase.c">
+			</File>
+			<File
+				RelativePath="..\wizard\public.c">
 			</File>
 			<File
 				RelativePath="..\wizard\random.c">
@@ -371,6 +377,9 @@
 				RelativePath="..\wizard\mime.h">
 			</File>
 			<File
+				RelativePath="..\wizard\mlkem.h">
+			</File>
+			<File
 				RelativePath="..\wizard\nt-base.h">
 			</File>
 			<File
@@ -378,6 +387,9 @@
 			</File>
 			<File
 				RelativePath="..\wizard\passphrase.h">
+			</File>
+			<File
+				RelativePath="..\wizard\public.h">
 			</File>
 			<File
 				RelativePath="..\wizard\random_.h">
