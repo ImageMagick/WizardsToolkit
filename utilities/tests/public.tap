@@ -1,0 +1,28 @@
+#!/bin/sh
+# Copyright (C) 1999-2010 ImageMagick Studio LLC
+#
+# This program is covered by multiple licenses, which are described in
+# LICENSE. You should have received a copy of LICENSE with this
+# package; otherwise see https://urban-warrior.org/WizardsToolkit/script/license.php.
+#
+#  Test public key (ML-KEM-1024) authentication with the '${KEYRING}',
+#  '${ENCIPHER}', and '${DECIPHER}' utilities.
+#
+
+. ${srcdir}/utilities/tests/common.shi
+echo "1..4"
+
+PUBLICKEY="public.key"
+PUBLICKEYRING="public-keyring.xdm"
+CIPHERTEXT="README.pub"
+PLAINTEXT_COPY="README.pub~"
+WRONGPHRASE="wrong-passphrase.txt"
+rm -f ${PUBLICKEY} ${PUBLICKEYRING} ${CIPHERTEXT} ${PLAINTEXT_COPY}
+printf 'not the passphrase' > ${WRONGPHRASE}
+
+${KEYRING} -generate -keyring ${PUBLICKEYRING} -passphrase ${PASSPHRASE} ${PUBLICKEY} && echo "ok 1 - generate key pair" || echo "not ok 1 - generate key pair"
+${ENCIPHER} -verbose -public-key ${PUBLICKEY} ${PLAINTEXT} ${CIPHERTEXT} && echo "ok 2 - encipher to public key" || echo "not ok 2 - encipher to public key"
+${DECIPHER} -verbose -keyring ${PUBLICKEYRING} -passphrase ${PASSPHRASE} ${CIPHERTEXT} ${PLAINTEXT_COPY} && cmp ${PLAINTEXT} ${PLAINTEXT_COPY} && echo "ok 3 - decipher with private key" || echo "not ok 3 - decipher with private key"
+${DECIPHER} -keyring ${PUBLICKEYRING} -passphrase ${WRONGPHRASE} ${CIPHERTEXT} ${PLAINTEXT_COPY}~ 2>/dev/null && echo "not ok 4 - wrong passphrase rejected" || echo "ok 4 - wrong passphrase rejected"
+rm -f ${WRONGPHRASE} ${PLAINTEXT_COPY}~
+:
