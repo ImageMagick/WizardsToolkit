@@ -1,6 +1,6 @@
-%global VERSION  1.0.9
+%global VERSION  1.0.10
 %global MAJOR_VERSION  1
-%global Patchlevel  5
+%global Patchlevel  0
 
 Name:           WizardsToolkit
 Version:        %{VERSION}

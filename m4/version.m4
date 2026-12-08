@@ -26,8 +26,8 @@
 m4_define([wizard_name], [WizardsToolkit])
 m4_define([wizard_major_version], [1])
 m4_define([wizard_minor_version], [0])
-m4_define([wizard_micro_version], [9])
-m4_define([wizard_patchlevel_version], [5])
+m4_define([wizard_micro_version], [10])
+m4_define([wizard_patchlevel_version], [0])
 m4_define([wizard_bugreport], 
           [https://github.com/ImageMagick/WizardsToolkit/issues])
 m4_define([wizard_url], [https://urban-warrior.org/WizardsToolkit])

@@ -748,13 +748,13 @@
 
 /* Directory where architecture-dependent files live. */
 #ifndef WIZARDSTOOLKIT_LIBRARY_PATH
-#define WIZARDSTOOLKIT_LIBRARY_PATH "/usr/local/lib/WizardsToolkit-1.0.9/"
+#define WIZARDSTOOLKIT_LIBRARY_PATH "/usr/local/lib/WizardsToolkit-1.0.10/"
 #endif
 
 /* Subdirectory of lib where Wizard architecture dependent files are installed
    */
 #ifndef WIZARDSTOOLKIT_LIBRARY_RELATIVE_PATH
-#define WIZARDSTOOLKIT_LIBRARY_RELATIVE_PATH "WizardsToolkit-1.0.9"
+#define WIZARDSTOOLKIT_LIBRARY_RELATIVE_PATH "WizardsToolkit-1.0.10"
 #endif
 
 /* Define to 1 if 'lstat' dereferences a symlink specified with a trailing
@@ -788,7 +788,7 @@
 
 /* Define to the full name and version of this package. */
 #ifndef WIZARDSTOOLKIT_PACKAGE_STRING
-#define WIZARDSTOOLKIT_PACKAGE_STRING "WizardsToolkit 1.0.9-5"
+#define WIZARDSTOOLKIT_PACKAGE_STRING "WizardsToolkit 1.0.10-0"
 #endif
 
 /* Define to the one symbol short name of this package. */
@@ -803,7 +803,7 @@
 
 /* Define to the version of this package. */
 #ifndef WIZARDSTOOLKIT_PACKAGE_VERSION
-#define WIZARDSTOOLKIT_PACKAGE_VERSION "1.0.9-5"
+#define WIZARDSTOOLKIT_PACKAGE_VERSION "1.0.10-0"
 #endif
 
 /* Define to necessary symbol if this constant uses a non-standard name on

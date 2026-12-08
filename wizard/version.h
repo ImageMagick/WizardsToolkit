@@ -28,12 +28,12 @@ extern "C" {
 #define WizardPackageName "WizardsToolkit"
 #define WizardCopyright  "(C) 1999 ImageMagick Studio LLC"
 #define WizardLibVersion  0x109
-#define WizardLibVersionText  "1.0.9"
+#define WizardLibVersionText  "1.0.10"
 #define WizardLibVersionNumber  1,0,1
-#define WizardLibAddendum  "-5"
+#define WizardLibAddendum  "-0"
 #define WizardLibInterface  1
 #define WizardLibMinInterface  1
-#define WizardReleaseDate  "2026-12-04"
+#define WizardReleaseDate  "2026-12-08"
 #define WizardChangeDate   "@PACKAGE_CHANGE_DATE@"
 #define WizardAuthoritativeURL  "https://urban-warrior.org/WizardsToolkit"
 #define WizardVersion WizardPackageName " " WizardLibVersionText \

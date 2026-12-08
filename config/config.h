@@ -491,11 +491,11 @@
 #define INSTALLED_SUPPORT 1
 
 /* Directory where architecture-dependent files live. */
-#define LIBRARY_PATH "/usr/local/lib/WizardsToolkit-1.0.9/"
+#define LIBRARY_PATH "/usr/local/lib/WizardsToolkit-1.0.10/"
 
 /* Subdirectory of lib where Wizard architecture dependent files are installed
    */
-#define LIBRARY_RELATIVE_PATH "WizardsToolkit-1.0.9"
+#define LIBRARY_RELATIVE_PATH "WizardsToolkit-1.0.10"
 
 /* Define to 1 if 'lstat' dereferences a symlink specified with a trailing
    slash. */
@@ -517,7 +517,7 @@
 #define PACKAGE_NAME "WizardsToolkit"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "WizardsToolkit 1.0.9-5"
+#define PACKAGE_STRING "WizardsToolkit 1.0.10-0"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "WizardsToolkit"
@@ -526,7 +526,7 @@
 #define PACKAGE_URL "https://urban-warrior.org/WizardsToolkit"
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "1.0.9-5"
+#define PACKAGE_VERSION "1.0.10-0"
 
 /* Define to necessary symbol if this constant uses a non-standard name on
    your system. */
