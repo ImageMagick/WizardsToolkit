@@ -28,6 +28,11 @@ extern "C" {
   Chunks are at most 1 GiB, so a chunk never uses 2^32 cipher blocks.
 */
 #define MaxCipherChunksize  1073741824UL
+/*
+  Cipher properties are a few kilobytes of RDF; reject anything outlandish
+  before it is used as an allocation size.
+*/
+#define MaxCipherPropertiesExtent  1048576L
 
 typedef struct _ContentInfo
 {
@@ -128,7 +133,9 @@ extern WizardExport void
 extern WizardExport WizardBooleanType
   ChunkDigestsEqual(const StringInfo *,const StringInfo *),
   GetContentInfo(ContentInfo *,BlobInfo *,ExceptionInfo *),
-  PrintCipherProperties(const ContentInfo *,FILE *);
+  IsSameContent(const char *,const char *),
+  PrintCipherProperties(const ContentInfo *,FILE *),
+  RemoveContent(const char *);
 
 #if defined(__cplusplus) || defined(c_plusplus)
 }

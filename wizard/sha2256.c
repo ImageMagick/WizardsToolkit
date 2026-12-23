@@ -131,6 +131,48 @@ WizardExport SHA2256Info *AcquireSHA2256Info(void)
 %                                                                             %
 %                                                                             %
 %                                                                             %
+%   C o p y S H A 2 2 5 6 S t a t e                                           %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  CopySHA2256State() copies a partially accumulated hash.  Hashing many
+%  messages that share a prefix (e.g. the padded key of an HMAC) need only
+%  accumulate that prefix once.
+%
+%  The format of the CopySHA2256State method is:
+%
+%      void CopySHA2256State(const SHA2256Info *source,
+%        SHA2256Info *destination)
+%
+%  A description of each parameter follows:
+%
+%    o source: The hash to copy from.
+%
+%    o destination: The hash to copy to.
+%
+*/
+WizardPrivate void CopySHA2256State(const SHA2256Info *source,
+  SHA2256Info *destination)
+{
+  assert(source != (const SHA2256Info *) NULL);
+  assert(source->signature == WizardSignature);
+  assert(destination != (SHA2256Info *) NULL);
+  assert(destination->signature == WizardSignature);
+  (void) memcpy(destination->accumulator,source->accumulator,SHA2256Digestsize);
+  (void) memcpy(GetStringInfoDatum(destination->message),GetStringInfoDatum(
+    source->message),SHA2256Blocksize);
+  destination->low_order=source->low_order;
+  destination->high_order=source->high_order;
+  destination->offset=source->offset;
+}
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
 %   D e s t r o y S H A I n f o                                               %
 %                                                                             %
 %                                                                             %

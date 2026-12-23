@@ -343,7 +343,11 @@ WizardExport WizardBooleanType RestoreLZMA(LZMAInfo *lzma_info,
   SetStringInfoLength(lzma_info->chaos,length);
   stream.next_out=GetStringInfoDatum(lzma_info->chaos);
   stream.avail_out=GetStringInfoLength(lzma_info->chaos);
-  status=lzma_auto_decoder(&stream,-1,0);
+  /*
+    The message may be forged: limit memory to what IncreaseLZMA() content can
+    legitimately require, rather than what its header claims.
+  */
+  status=lzma_auto_decoder(&stream,lzma_easy_decoder_memusage(9)+65536,0);
   if (status != LZMA_OK)
     {
       (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,

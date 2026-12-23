@@ -25,20 +25,20 @@ Unix/Linux/Darwin/Cygwin/MinGW Install:
   executable search path, add it to your PATH environment variable.  For
   example
 
-     export PATH; PATH="$HOME/WizardsToolkit-1.0.9/bin:$PATH"
+     export PATH; PATH="$HOME/WizardsToolkit-1.0.10/bin:$PATH"
 
   Set the WIZARD_HOME environment variable to the path where you extracted the
   Wizard's Toolkit files. For example
 
-     export WIZARD_HOME="$HOME/WizardsToolkit-1.0.9"
+     export WIZARD_HOME="$HOME/WizardsToolkit-1.0.10"
 
   On Linux and Solaris machines set the LD_LIBRARY_PATH environment variable:
 
-     export LD_LIBRARY_PATH="$HOME/WizardsToolkit-1.0.9/lib"
+     export LD_LIBRARY_PATH="$HOME/WizardsToolkit-1.0.10/lib"
 
   On Mac OS X (Darwin) machines set the DYLD_LIBRARY_PATH environment variable:
 
-     export DYLD_LIBRARY_PATH="$HOME/WizardsToolkit-1.0.9/lib"
+     export DYLD_LIBRARY_PATH="$HOME/WizardsToolkit-1.0.10/lib"
 
 
   Additional Information
@@ -59,7 +59,7 @@ Unix/Linux/Darwin/Cygwin/MinGW Install:
 
           $WIZARD_CONFIGURE_PATH
           $WIZARD_HOME/etc/WizardsToolkit
-          $WIZARD_HOME/share/WizardsToolkit-1.0.9
+          $WIZARD_HOME/share/WizardsToolkit-1.0.10
           $HOME/.wizard/
           <client path>/etc/WizardsToolkit
           <current directory>/

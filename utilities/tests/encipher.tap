@@ -10,9 +10,32 @@
 
 set -e # Exit on any error
 . ${srcdir}/utilities/tests/common.shi
-echo "1..1"
+echo "1..8"
 
 CIPHERTEXT="README.cip"
 MYKEYRING="keyring.xdm"
-${ENCIPHER} -verbose -keyring ${MYKEYRING} -passphrase ${PASSPHRASE} ${PLAINTEXT} ${CIPHERTEXT} && echo "ok" || echo "not ok"
+${ENCIPHER} -verbose -keyring ${MYKEYRING} -passphrase ${PASSPHRASE} ${PLAINTEXT} ${CIPHERTEXT} && echo "ok 1 - encipher" || echo "not ok 1 - encipher"
+
+ENCIPHER_OPTIONS="-keyring robust-keyring.xdm -passphrase ${PASSPHRASE}"
+
+cp ${PLAINTEXT} robust-in.txt
+chmod u+w robust-in.txt
+if ${ENCIPHER} ${ENCIPHER_OPTIONS} robust-in.txt robust-in.txt 2>/dev/null; then status=1; else status=0; fi
+test ${status} = 0 && cmp ${PLAINTEXT} robust-in.txt && echo "ok 2 - refuse to encipher a file onto itself" || echo "not ok 2 - refuse to encipher a file onto itself"
+
+cp ${PLAINTEXT} "robust-a&b<c>.txt"
+${ENCIPHER} ${ENCIPHER_OPTIONS} "robust-a&b<c>.txt" robust.cip && ${DECIPHER} ${ENCIPHER_OPTIONS} robust.cip robust.out && cmp ${PLAINTEXT} robust.out && grep 'rdf:about="robust-a&amp;b&lt;c&gt;.txt"' robust.cip >/dev/null && echo "ok 3 - filename with markup characters" || echo "not ok 3 - filename with markup characters"
+
+${ENCIPHER} ${ENCIPHER_OPTIONS} -random SHA2-512 ${PLAINTEXT} robust.cip && echo "ok 4 - random option" || echo "not ok 4 - random option"
+
+${ENCIPHER} ${ENCIPHER_OPTIONS} -hmac None ${PLAINTEXT} robust.none && ! ${DECIPHER} ${ENCIPHER_OPTIONS} robust.none robust.out 2>/dev/null && ${DECIPHER} ${ENCIPHER_OPTIONS} -hmac None robust.none robust.out && cmp ${PLAINTEXT} robust.out && echo "ok 5 - unauthenticated content is refused by default" || echo "not ok 5 - unauthenticated content is refused by default"
+
+echo "precious" > robust.out
+! ${DECIPHER} ${ENCIPHER_OPTIONS} ${PLAINTEXT} robust.out 2>/dev/null && grep precious robust.out >/dev/null && echo "ok 6 - failed decipher preserves existing output" || echo "not ok 6 - failed decipher preserves existing output"
+
+printf '\001 not a cipher \200' > robust.junk
+! ${CIPHERINFO} robust.junk 2>/dev/null && echo "ok 7 - reject binary junk" || echo "not ok 7 - reject binary junk"
+
+${ENCIPHER} ${ENCIPHER_OPTIONS} -cipher Chacha -verbose ${PLAINTEXT} robust.cip | grep "length: 256" >/dev/null && ${DECIPHER} ${ENCIPHER_OPTIONS} robust.cip robust.out && cmp ${PLAINTEXT} robust.out && echo "ok 8 - Chacha uses a 256-bit key" || echo "not ok 8 - Chacha uses a 256-bit key"
+rm -f robust-in.txt "robust-a&b<c>.txt" robust.cip robust.none robust.out robust-keyring.xdm robust.junk
 :

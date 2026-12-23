@@ -45,15 +45,19 @@
 #include "wizard/exception.h"
 #include "wizard/exception-private.h"
 #include "wizard/memory_.h"
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
 #include "bzlib.h"
+#endif
 
 /*
   Typedef declaractions;
 */
 struct _BZIPInfo
 {
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
   bz_stream
     stream;
+#endif
 
   StringInfo
     *chaos;
@@ -199,6 +203,7 @@ WizardExport const StringInfo *GetBZIPChaos(const BZIPInfo *bzip_info)
 %
 */
 
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
 static void *AcquireBZIPMemory(void *context,int items,int size)
 {
   return((void *) AcquireQuantumMemory((size_t) items,(size_t) size));
@@ -215,9 +220,12 @@ static void RelinquishBZIPMemory(void *context,void *memory)
   memory=RelinquishWizardMemory(memory);
 }
 
+#endif
+
 WizardExport WizardBooleanType IncreaseBZIP(BZIPInfo *bzip_info,
   const StringInfo *message,ExceptionInfo *exception)
 {
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
   int
     level,
     status;
@@ -277,6 +285,11 @@ WizardExport WizardBooleanType IncreaseBZIP(BZIPInfo *bzip_info,
       return(WizardFalse);
     }
   return(WizardTrue);
+#else
+  (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+    "unable to increase entropy `%s'","BZLIB delegate support not builtin");
+  return(WizardFalse);
+#endif
 }
 
 /*
@@ -312,6 +325,7 @@ WizardExport WizardBooleanType IncreaseBZIP(BZIPInfo *bzip_info,
 WizardExport WizardBooleanType RestoreBZIP(BZIPInfo *bzip_info,
   const size_t length,const StringInfo *message,ExceptionInfo *exception)
 {
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
   int
     status;
 
@@ -365,4 +379,9 @@ WizardExport WizardBooleanType RestoreBZIP(BZIPInfo *bzip_info,
       return(WizardFalse);
     }
   return(WizardTrue);
+#else
+  (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+    "unable to restore entropy `%s'","BZLIB delegate support not builtin");
+  return(WizardFalse);
+#endif
 }

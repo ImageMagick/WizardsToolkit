@@ -41,6 +41,9 @@ extern WizardExport WizardBooleanType
   FinalizeSHA2256(SHA2256Info *),
   UpdateSHA2256(SHA2256Info *,const StringInfo *);
 
+extern WizardPrivate void
+  CopySHA2256State(const SHA2256Info *,SHA2256Info *);
+
 #if defined(__cplusplus) || defined(c_plusplus)
 }
 #endif

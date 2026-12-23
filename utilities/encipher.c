@@ -49,6 +49,7 @@
 #include "wizard/exception-private.h"
 #include "wizard/nt-base.h"
 #include "wizard/string-private.h"
+#include "wizard/xml-tree-private.h"
 #if defined(WIZARDSTOOLKIT_HAVE_UTIME)
 #if defined(WIZARDSTOOLKIT_HAVE_UTIME_H)
 #include <utime.h>
@@ -253,7 +254,7 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
                 "`%s'",option);
             method=ParseWizardOption(WizardAuthenticateOptions,WizardFalse,
               argv[i]);
-            if (method < 0)
+            if (method <= (ssize_t) UndefinedAuthenticate)
               ThrowCipherException(OptionFatalError,"unrecognized "
                 "authentication method: `%s'",argv[i]);
             content_info->authenticate_method=(AuthenticateMethod) method;
@@ -274,7 +275,7 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing cipher type: `%s'",
                 option);
             type=ParseWizardOption(WizardCipherOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type <= (ssize_t) NoCipher)
               ThrowCipherException(OptionFatalError,"unrecognized cipher "
                 "type: `%s'",argv[i]);
             content_info->cipher=(CipherType) type;
@@ -338,7 +339,7 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing entropy type: `%s'",
                 option);
             type=ParseWizardOption(WizardEntropyOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type < (ssize_t) NoEntropy)
               ThrowCipherException(OptionFatalError,"unrecognized entropy "
                 "type: `%s'",argv[i]);
             content_info->entropy=(EntropyType) type;
@@ -362,7 +363,7 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing HMAC hash: `%s'",
                 option);
             type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type < (ssize_t) NoHash)
               ThrowCipherException(OptionFatalError,"unrecognized HMAC hash: "
                 "`%s'",argv[i]);
             content_info->hmac=(HashType) type;
@@ -388,7 +389,7 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
             if (i == (ssize_t) argc)
               ThrowCipherException(OptionError,"missing key hash: `%s'",option);
             type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type <= (ssize_t) NoHash)
               ThrowCipherException(OptionFatalError,"unrecognized key hash: "
                 "`%s'",argv[i]);
             content_info->key_hash=(HashType) type;
@@ -497,7 +498,7 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing cipher mode: `%s'",
                 option);
             type=ParseWizardOption(WizardModeOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type <= (ssize_t) UndefinedMode)
               ThrowCipherException(OptionFatalError,"unrecognized cipher "
                 "mode: `%s'",argv[i]);
             content_info->mode=(CipherMode) type;
@@ -541,6 +542,27 @@ WizardExport WizardBooleanType EncipherCommand(int argc,char **argv,
                 "`%s'",option);
             content_info->public_key=ConstantString(argv[i]);
             content_info->authenticate_method=PublicAuthenticateMethod;
+            break;
+          }
+        ThrowCipherException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+      case 'r':
+      {
+        if (LocaleCompare("random",option+1) == 0)
+          {
+            if (*option == '+')
+              break;
+            i++;
+            if (i == (ssize_t) argc)
+              ThrowCipherException(OptionError,"missing random hash: `%s'",
+                option);
+            type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
+            if (type <= (ssize_t) NoHash)
+              ThrowCipherException(OptionFatalError,"unrecognized random hash: "
+                "`%s'",argv[i]);
+            content_info->random_hash=(HashType) type;
             break;
           }
         ThrowCipherException(OptionFatalError,"unrecognized option: `%s'",
@@ -644,8 +666,7 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
     { \
       (void) CloseBlob(content_info->cipherblob); \
       content_info->cipherblob=DestroyBlob(content_info->cipherblob); \
-      if (strcmp(cipher_filename,"-") != 0) \
-        (void) remove(cipher_filename); \
+      (void) RemoveContent(cipher_filename); \
     } \
 }
 #define ThrowEncipherContentException(asperity,tag,context) \
@@ -657,9 +678,11 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
 }
 
   char
+    *canonical_filename,
     *cipher_packet,
     *cipher_rdf,
     *digest,
+    *filename,
     message[WizardPathExtent],
     timestamp[WizardPathExtent];
 
@@ -682,7 +705,8 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
 
   ssize_t
     count,
-    extent;
+    extent,
+    i;
 
   StringInfo
     *ciphertext,
@@ -711,15 +735,26 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
       return(WizardFalse);
     }
   /*
-    Open plaintext and ciphertext content files.
+    ChaCha20 takes a 256-bit key: SetChachaKey() only honors that length and
+    otherwise keys the cipher with the first 128 bits.  The key length is
+    recorded in the cipher properties.
+  */
+  if (content_info->cipher == ChachaCipher)
+    content_info->key_length=256;
+  if ((IsSameContent(plain_filename,cipher_filename) != WizardFalse) ||
+      ((content_info->properties != (char *) NULL) &&
+       (IsSameContent(plain_filename,content_info->properties) != WizardFalse)))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),FileError,
+        "input and output are the same file: `%s'",plain_filename);
+      return(WizardFalse);
+    }
+  /*
+    Open the plaintext content file.
   */
   content_info->plainblob=OpenBlob(plain_filename,ReadBinaryBlobMode,compress,
     exception);
   if (content_info->plainblob == (BlobInfo *) NULL)
-    return(WizardFalse);
-  content_info->cipherblob=OpenBlob(cipher_filename,WriteBinaryBlobMode,
-    compress,exception);
-  if (content_info->cipherblob == (BlobInfo *) NULL)
     return(WizardFalse);
   content_info->cipher_info=AcquireCipherInfo(content_info->cipher,
     content_info->mode);
@@ -736,10 +771,15 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
     content_info->key_length);
   status=GenerateAuthenticateKey(content_info->authenticate_info,exception);
   if (status == WizardFalse)
-    {
-      RemoveCiphertext();
-      return(WizardFalse);
-    }
+    return(WizardFalse);
+  /*
+    Open the ciphertext content file (this truncates any existing file, so wait
+    until we have a key).
+  */
+  content_info->cipherblob=OpenBlob(cipher_filename,WriteBinaryBlobMode,
+    compress,exception);
+  if (content_info->cipherblob == (BlobInfo *) NULL)
+    return(WizardFalse);
   content_info->id=StringInfoToHexString(GetAuthenticateId(
     content_info->authenticate_info));
   if (GetAuthenticateEncapsulation(content_info->authenticate_info) !=
@@ -763,7 +803,21 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
   (void) ConcatenateString(&cipher_rdf,"         xmlns:cipher=\""
      "https://wizard.imagemagick.org/cipher/1.0/\">\n");
   (void) ConcatenateString(&cipher_rdf,"  <cipher:Content rdf:about=\"");
-  (void) ConcatenateString(&cipher_rdf,plain_filename);
+  /*
+    The filename is informational but may contain XML markup or control
+    characters.
+  */
+  filename=AcquireString(plain_filename);
+  for (i=0; filename[i] != '\0'; i++)
+    if (iscntrl((int) ((unsigned char) filename[i])) != 0)
+      filename[i]='?';
+  canonical_filename=CanonicalXMLContent(filename,WizardTrue);
+  filename=DestroyString(filename);
+  if (canonical_filename != (char *) NULL)
+    {
+      (void) ConcatenateString(&cipher_rdf,canonical_filename);
+      canonical_filename=DestroyString(canonical_filename);
+    }
   (void) ConcatenateString(&cipher_rdf,"\">\n");
   (void) FormatLocaleString(message,WizardPathExtent,
     "    <cipher:type>%s</cipher:type>\n",WizardOptionToMnemonic(
@@ -871,10 +925,14 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
       properties=OpenBlob(content_info->properties,WriteBinaryBlobMode,
         WizardTrue,exception);
       if (properties == (BlobInfo *) NULL)
-        return(WizardFalse);
+        {
+          cipher_packet=DestroyString(cipher_packet);
+          RemoveCiphertext();
+          return(WizardFalse);
+        }
       count=WriteBlob(properties,length,(unsigned char *) cipher_packet);
       if (CloseBlob(properties) == WizardFalse)
-        ThrowFileException(exception,FileError,content_info->properties);
+        count=(-1);
       properties=DestroyBlob(properties);
     }
   cipher_packet=DestroyString(cipher_packet);
@@ -983,11 +1041,18 @@ static WizardBooleanType EncipherContent(ContentInfo *content_info,
   }
   nonce=DestroyStringInfo(nonce);
   next=DestroyStringInfo(next);
+  plaintext=DestroyStringInfo(plaintext);
   if (CloseBlob(content_info->cipherblob) == WizardFalse)
-    ThrowFileException(exception,FileError,content_info->content);
+    {
+      /*
+        Buffered ciphertext did not reach the file (e.g. the disk is full).
+      */
+      ThrowFileException(exception,FileError,cipher_filename);
+      (void) RemoveContent(cipher_filename);
+      return(WizardFalse);
+    }
   if (CloseBlob(content_info->plainblob) == WizardFalse)
     ThrowFileException(exception,FileError,content_info->content);
-  plaintext=DestroyStringInfo(plaintext);
   return(WizardTrue);
 }
 

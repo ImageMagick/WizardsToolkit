@@ -108,7 +108,7 @@ static void DecipherUsage(void)
       "-debug events        display copious debugging information",
       "-entropy type        increase content entropy",
       "-help                print program options",
-      "-hmac hash           ensure message integrity with this hash",
+      "-hmac None           accept content that has no message integrity hash",
       "-key hash            strengthen the key with this hash",
       "-key-length value    cipher key length in bits: 256, 512, 1024, or 2048",
       "-keyring filename    get private key from this keyring",
@@ -251,7 +251,7 @@ WizardExport WizardBooleanType DecipherCommand(int argc,char **argv,
                 "`%s'",option);
             method=ParseWizardOption(WizardAuthenticateOptions,WizardFalse,
               argv[i]);
-            if (method < 0)
+            if (method <= (ssize_t) UndefinedAuthenticate)
               ThrowCipherException(OptionFatalError,"unrecognized "
                 "authentication method: `%s'",argv[i]);
             content_info->authenticate_method=(AuthenticateMethod) method;
@@ -272,7 +272,7 @@ WizardExport WizardBooleanType DecipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing cipher type: `%s'",
                 option);
             type=ParseWizardOption(WizardCipherOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type <= (ssize_t) NoCipher)
               ThrowCipherException(OptionFatalError,"unrecognized cipher "
                 "type: `%s'",argv[i]);
             content_info->cipher=(CipherType) type;
@@ -336,7 +336,7 @@ WizardExport WizardBooleanType DecipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing entropy type: `%s'",
                 option);
             type=ParseWizardOption(WizardEntropyOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type < (ssize_t) NoEntropy)
               ThrowCipherException(OptionFatalError,"unrecognized entropy "
                 "type: `%s'",argv[i]);
             content_info->entropy=(EntropyType) type;
@@ -360,7 +360,7 @@ WizardExport WizardBooleanType DecipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing HMAC hash: `%s'",
                 option);
             type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type < (ssize_t) NoHash)
               ThrowCipherException(OptionFatalError,"unrecognized HMAC hash: "
                 "`%s'",argv[i]);
             content_info->hmac=(HashType) type;
@@ -386,7 +386,7 @@ WizardExport WizardBooleanType DecipherCommand(int argc,char **argv,
             if (i == (ssize_t) argc)
               ThrowCipherException(OptionError,"missing key hash: `%s'",option);
             type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type <= (ssize_t) NoHash)
               ThrowCipherException(OptionFatalError,"unrecognized key hash: "
                 "`%s'",argv[i]);
             content_info->key_hash=(HashType) type;
@@ -496,7 +496,7 @@ WizardExport WizardBooleanType DecipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing cipher mode: `%s'",
                 option);
             type=ParseWizardOption(WizardModeOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type <= (ssize_t) UndefinedMode)
               ThrowCipherException(OptionFatalError,"unrecognized cipher "
                 "mode: `%s'",argv[i]);
             content_info->mode=(CipherMode) type;
@@ -528,6 +528,27 @@ WizardExport WizardBooleanType DecipherCommand(int argc,char **argv,
               ThrowCipherException(OptionError,"missing properties filename: "
                 "`%s'",option);
             content_info->properties=ConstantString(argv[i]);
+            break;
+          }
+        ThrowCipherException(OptionFatalError,"unrecognized option: `%s'",
+          option);
+        break;
+      }
+      case 'r':
+      {
+        if (LocaleCompare("random",option+1) == 0)
+          {
+            if (*option == '+')
+              break;
+            i++;
+            if (i == (ssize_t) argc)
+              ThrowCipherException(OptionError,"missing random hash: `%s'",
+                option);
+            type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
+            if (type <= (ssize_t) NoHash)
+              ThrowCipherException(OptionFatalError,"unrecognized random hash: "
+                "`%s'",argv[i]);
+            content_info->random_hash=(HashType) type;
             break;
           }
         ThrowCipherException(OptionFatalError,"unrecognized option: `%s'",
@@ -631,8 +652,7 @@ static WizardBooleanType DecipherContent(ContentInfo *content_info,
     { \
       (void) CloseBlob(content_info->plainblob); \
       content_info->plainblob=DestroyBlob(content_info->plainblob); \
-      if (strcmp(plain_filename,"-") != 0) \
-        (void) remove(plain_filename); \
+      (void) RemoveContent(plain_filename); \
     } \
 }
 #define ThrowDecipherContentError(asperity,tag,context) \
@@ -651,6 +671,9 @@ static WizardBooleanType DecipherContent(ContentInfo *content_info,
 
   EntropyType
     entropy;
+
+  HashType
+    hmac_hash;
 
   size_t
     blocksize,
@@ -674,15 +697,21 @@ static WizardBooleanType DecipherContent(ContentInfo *content_info,
     status;
 
   /*
-    Open plaintext and ciphertext content files.
+    Open the ciphertext content file.  GetContentInfo() replaces the HMAC hash,
+    so remember whether the user asked for none.
   */
+  hmac_hash=content_info->hmac;
+  if ((IsSameContent(cipher_filename,plain_filename) != WizardFalse) ||
+      ((content_info->properties != (char *) NULL) &&
+       (IsSameContent(content_info->properties,plain_filename) != WizardFalse)))
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),FileError,
+        "input and output are the same file: `%s'",plain_filename);
+      return(WizardFalse);
+    }
   content_info->cipherblob=OpenBlob(cipher_filename,ReadBinaryBlobMode,
     compress,exception);
   if (content_info->cipherblob == (BlobInfo *) NULL)
-    return(WizardFalse);
-  content_info->plainblob=OpenBlob(plain_filename,WriteBinaryBlobMode,compress,
-    exception);
-  if (content_info->plainblob == (BlobInfo *) NULL)
     return(WizardFalse);
   /*
     Decipher plaintext.
@@ -717,6 +746,14 @@ static WizardBooleanType DecipherContent(ContentInfo *content_info,
       "the CTR, CFB, or OFB mode: `%s'",cipher_filename);
   if (content_info->digest == (StringInfo *) NULL)
     ThrowDecipherContentError(CipherError,"missing cipher properties: `%s'",
+      cipher_filename);
+  if ((content_info->hmac == NoHash) && (hmac_hash != NoHash))
+    /*
+      The cipher properties are not keyed: anyone can rewrite them to say there
+      is no HMAC and then alter the ciphertext.
+    */
+    ThrowDecipherContentError(AuthenticateError,"content has no message "
+      "authentication code (use -hmac None to decipher it anyway): `%s'",
       cipher_filename);
   content_info->authenticate_info=AcquireAuthenticateInfo(
     content_info->authenticate_method,content_info->keyring,
@@ -755,6 +792,14 @@ static WizardBooleanType DecipherContent(ContentInfo *content_info,
   if (status == WizardFalse)
     ThrowDecipherContentError(AuthenticateError,"authentication failed: `%s'",
       cipher_filename);
+  /*
+    Open the plaintext content file (this truncates any existing file, so wait
+    until the key is authenticated).
+  */
+  content_info->plainblob=OpenBlob(plain_filename,WriteBinaryBlobMode,compress,
+    exception);
+  if (content_info->plainblob == (BlobInfo *) NULL)
+    return(WizardFalse);
   content_info->cipher_info=AcquireCipherInfo(content_info->cipher,
     content_info->mode);
   SetCipherKey(content_info->cipher_info,GetAuthenticateKey(
@@ -945,8 +990,16 @@ static WizardBooleanType DecipherContent(ContentInfo *content_info,
   if (CloseBlob(content_info->cipherblob) == WizardFalse)
     ThrowFileException(exception,FileError,content_info->content);
   if (CloseBlob(content_info->plainblob) == WizardFalse)
-    ThrowFileException(exception,FileError,content_info->content);
+    {
+      /*
+        Buffered plaintext did not reach the file (e.g. the disk is full).
+      */
+      ThrowFileException(exception,FileError,plain_filename);
+      (void) RemoveContent(plain_filename);
+      return(WizardFalse);
+    }
 #if defined(WIZARDSTOOLKIT_HAVE_UTIME)
+  if (strcmp(plain_filename,"-") != 0)
   {
     struct utimbuf
       properties;

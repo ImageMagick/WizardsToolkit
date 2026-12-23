@@ -266,17 +266,23 @@ WizardExport WizardBooleanType CipherInfoCommand(int argc,char **argv,
     /*
       Identify cipher properties.
     */
+    content_info=DestroyContentInfo(content_info);
+    content_info=AcquireContentInfo();  /* no carry over between files */
     content_info->content=ConstantString(argv[i]);
     content_info->cipherblob=OpenBlob(content_info->content,ReadBinaryBlobMode,
       WizardTrue,exception);
     if (content_info->cipherblob != (BlobInfo *) NULL)
       {
-        status=GetContentInfo(content_info,content_info->cipherblob,exception);
-        if (status != WizardFalse)
+        if (GetContentInfo(content_info,content_info->cipherblob,exception) ==
+            WizardFalse)
+          status=WizardFalse;
+        else
           (void) PrintCipherProperties(content_info,stdout);
         if (CloseBlob(content_info->cipherblob) == WizardFalse)
           ThrowFileException(exception,FileError,content_info->content);
       }
+    else
+      status=WizardFalse;
   }
   /*
     Free resources.

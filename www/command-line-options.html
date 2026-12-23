@@ -138,6 +138,8 @@
 
 <table style='background-color:#FFFFE0; margin-left:40px; margin-right:40px; width:88%'><tr><td style='width:75%'>ensure message integrity with this hash</td><td style='text-align:right;'></td></tr></table>
 
+<p>The <a href="decipher.html">decipher</a> utility reads the hash from the cipher properties.  It refuses content that has none, since such content may have been altered, unless you specify <kbd>-hmac None</kbd>.</p>
+
 <p>To print a complete list of hashes, use the <a href="command-line-options.html#list">-list hash</a> option.</p>
 
 <h4><a id="key"></a>-key <em class="option">hash</em></h4>
@@ -147,6 +149,8 @@
 <h4><a id="key-length"></a>-key-length <em class="option">value</em></h4>
 
 <table style='background-color:#FFFFE0; margin-left:40px; margin-right:40px; width:88%'><tr><td style='width:75%'>cipher key length in bits: 256, 512, 1024, or 2048</td><td style='text-align:right;'></td></tr></table>
+
+<p>AES, Serpent, and Twofish use the first 256 bits as the cipher key; the whole key is used for message authentication.  The key length for Chacha is always 256 bits.</p>
 
 <h4><a id="keyring"></a>-keyring <em class="option">filename</em></h4>
 

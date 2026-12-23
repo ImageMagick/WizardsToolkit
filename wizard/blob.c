@@ -53,8 +53,12 @@
 #include "wizard/string-private.h"
 #include "wizard/utility.h"
 #include "wizard/utility-private.h"
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
 #include "bzlib.h"
+#endif
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
 #include "zlib.h"
+#endif
 
 /*
   Define declarations.
@@ -305,9 +309,14 @@ WizardExport WizardBooleanType CloseBlob(BlobInfo *blob_info)
     {
       if (blob_info->file_info.file != (FILE *) NULL)
         {
-          status=fclose(blob_info->file_info.file);
-          if (status != 0)
-            ThrowBlobException(blob_info);
+          /*
+            fclose() succeeds after a failed fflush(): keep that failure.
+          */
+          if (fclose(blob_info->file_info.file) != 0)
+            {
+              ThrowBlobException(blob_info);
+              status=(-1);
+            }
         }
       break;
     }

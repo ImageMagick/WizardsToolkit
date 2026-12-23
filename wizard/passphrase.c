@@ -39,9 +39,9 @@
 #include "wizard/studio.h"
 #include "wizard/exception.h"
 #include "wizard/exception-private.h"
-#include "wizard/hmac.h"
 #include "wizard/memory_.h"
 #include "wizard/passphrase.h"
+#include "wizard/sha2256.h"
 #include "wizard/utility-private.h"
 #if defined(WIZARDSTOOLKIT_HAVE_TERMIOS_H)
 #include <termios.h>
@@ -397,37 +397,85 @@ static WizardBooleanType GetPhrase(const char *prompt,PassphraseMode flags,
 %    o length: The derived key length in bytes.
 %
 */
+
+static void HashPassphraseBlock(const SHA2256Info *inner_info,
+  const SHA2256Info *outer_info,SHA2256Info *hash_info,StringInfo *message)
+{
+  /*
+    message = HMAC(passphrase,message), where the inner and outer hashes have
+    already accumulated the padded passphrase.
+  */
+  CopySHA2256State(inner_info,hash_info);
+  (void) UpdateSHA2256(hash_info,message);
+  (void) FinalizeSHA2256(hash_info);
+  SetStringInfoLength(message,GetSHA2256Digestsize(hash_info));
+  SetStringInfo(message,GetSHA2256Digest(hash_info));
+  CopySHA2256State(outer_info,hash_info);
+  (void) UpdateSHA2256(hash_info,message);
+  (void) FinalizeSHA2256(hash_info);
+  SetStringInfo(message,GetSHA2256Digest(hash_info));
+}
+
 WizardExport StringInfo *DerivePassphraseKey(const StringInfo *passphrase,
   const StringInfo *salt,const size_t iterations,const size_t length)
 {
-  const StringInfo
-    *digest;
-
-  HMACInfo
-    *hmac_info;
+  SHA2256Info
+    *hash_info,
+    *inner_info,
+    *outer_info;
 
   size_t
     block,
+    digestsize,
     extent,
     i,
     j;
 
   StringInfo
-    *accumulator,
     *key,
-    *message;
+    *message,
+    *pad;
 
   unsigned char
+    *accumulator,
     *p;
 
   (void) LogWizardEvent(TraceEvent,GetWizardModule(),"...");
   WizardAssert(AuthenticateDomain,passphrase != (const StringInfo *) NULL);
   WizardAssert(AuthenticateDomain,salt != (const StringInfo *) NULL);
   WizardAssert(AuthenticateDomain,iterations != 0);
-  hmac_info=AcquireHMACInfo(SHA2256Hash);
+  hash_info=AcquireSHA2256Info();
+  inner_info=AcquireSHA2256Info();
+  outer_info=AcquireSHA2256Info();
+  digestsize=GetSHA2256Digestsize(hash_info);
+  /*
+    Accumulate the padded passphrase once: every HMAC below starts from these
+    two states, which halves the work of each iteration.
+  */
+  pad=AcquireStringInfo(GetSHA2256Blocksize(hash_info));
+  if (GetStringInfoLength(passphrase) <= GetStringInfoLength(pad))
+    SetStringInfo(pad,passphrase);
+  else
+    {
+      (void) UpdateSHA2256(hash_info,passphrase);
+      (void) FinalizeSHA2256(hash_info);
+      SetStringInfo(pad,GetSHA2256Digest(hash_info));
+    }
+  p=GetStringInfoDatum(pad);
+  for (i=0; i < GetStringInfoLength(pad); i++)
+    p[i]^=0x36;
+  (void) UpdateSHA2256(inner_info,pad);
+  for (i=0; i < GetStringInfoLength(pad); i++)
+    p[i]^=0x36 ^ 0x5c;
+  (void) UpdateSHA2256(outer_info,pad);
+  ResetStringInfo(pad);
+  pad=DestroyStringInfo(pad);
   key=AcquireStringInfo(length);
   message=AcquireStringInfo(GetStringInfoLength(salt)+4);
-  accumulator=AcquireStringInfo(GetHMACDigestsize(hmac_info));
+  accumulator=(unsigned char *) AcquireQuantumMemory(digestsize,
+    sizeof(*accumulator));
+  if (accumulator == (unsigned char *) NULL)
+    ThrowWizardFatalError(AuthenticateDomain,MemoryError);
   for (block=1, extent=0; extent < length; block++)
   {
     /*
@@ -442,26 +490,25 @@ WizardExport StringInfo *DerivePassphraseKey(const StringInfo *passphrase,
     p[1]=(unsigned char) (block >> 16);
     p[2]=(unsigned char) (block >> 8);
     p[3]=(unsigned char) block;
-    ConstructHMAC(hmac_info,passphrase,message);
-    digest=GetHMACDigest(hmac_info);
-    SetStringInfo(accumulator,digest);
+    HashPassphraseBlock(inner_info,outer_info,hash_info,message);
+    (void) memcpy(accumulator,GetStringInfoDatum(message),digestsize);
     for (i=1; i < iterations; i++)
     {
-      SetStringInfoLength(message,GetStringInfoLength(digest));
-      SetStringInfo(message,digest);
-      ConstructHMAC(hmac_info,passphrase,message);
-      digest=GetHMACDigest(hmac_info);
-      for (j=0; j < GetStringInfoLength(accumulator); j++)
-        GetStringInfoDatum(accumulator)[j]^=GetStringInfoDatum(digest)[j];
+      HashPassphraseBlock(inner_info,outer_info,hash_info,message);
+      p=GetStringInfoDatum(message);
+      for (j=0; j < digestsize; j++)
+        accumulator[j]^=p[j];
     }
-    for (j=0; (j < GetStringInfoLength(accumulator)) && (extent < length); j++)
-      GetStringInfoDatum(key)[extent++]=GetStringInfoDatum(accumulator)[j];
+    for (j=0; (j < digestsize) && (extent < length); j++)
+      GetStringInfoDatum(key)[extent++]=accumulator[j];
   }
-  ResetStringInfo(accumulator);
-  accumulator=DestroyStringInfo(accumulator);
+  (void) ResetWizardMemory(accumulator,0,digestsize);
+  accumulator=(unsigned char *) RelinquishWizardMemory(accumulator);
   ResetStringInfo(message);
   message=DestroyStringInfo(message);
-  hmac_info=DestroyHMACInfo(hmac_info);
+  outer_info=DestroySHA2256Info(outer_info);
+  inner_info=DestroySHA2256Info(inner_info);
+  hash_info=DestroySHA2256Info(hash_info);
   return(key);
 }
 

@@ -1902,14 +1902,18 @@ int main(int argc,char **argv)
     pass=WizardFalse;
   if (TestPBKDF2() == WizardFalse)
     pass=WizardFalse;
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
   if (TestBZIPEntropy() == WizardFalse)
     pass=WizardFalse;
+#endif
 #if defined(WIZARDSTOOLKIT_LZMA_DELEGATE)
   if (TestLZMAEntropy() == WizardFalse)
     pass=WizardFalse;
 #endif
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
   if (TestZIPEntropy() == WizardFalse)
     pass=WizardFalse;
+#endif
   if (TestRandomKey() == WizardFalse)
     pass=WizardFalse;
   if (TestKeymap() == WizardFalse)

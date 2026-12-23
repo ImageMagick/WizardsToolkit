@@ -13,6 +13,6 @@ KEYRING="@abs_top_builddir@/utilities/keyring"
 DIGEST="@abs_top_builddir@/utilities/digest"
 VALIDATE="@abs_top_builddir@/tests/validate"
 LD_LIBRARY_PATH="@abs_top_builddir@/wizard/.libs:${LD_LIBRARY_PATH}"
-WIZARD_CONFIGURE_PATH="@abs_top_builddir@/config"
+WIZARD_CONFIGURE_PATH="@abs_top_builddir@/config@DIRSEP@@abs_top_srcdir@/config"
 PATH="@abs_top_builddir@/utilities:@abs_top_builddir@/tests:${PATH}"
 set +a

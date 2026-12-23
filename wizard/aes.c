@@ -77,7 +77,7 @@ struct _AESInfo
 /*
   Global declarations.
 */
-static unsigned char
+static const unsigned char
   SBox[256] =
   {
      99, 124, 119, 123, 242, 107, 111, 197,  48,   1, 103,  43, 254, 215,
@@ -117,6 +117,21 @@ static void SecureWipe(void *memory,const size_t length)
   p=(volatile unsigned char *) memory;
   for (i=0; i < length; i++)
     p[i]=0;
+}
+
+static inline void WipeAESState(unsigned int *state)
+{
+  volatile unsigned int
+    *p;
+
+  /*
+    Zero the four state words; word stores keep this cheap for every block.
+  */
+  p=(volatile unsigned int *) state;
+  p[0]=0;
+  p[1]=0;
+  p[2]=0;
+  p[3]=0;
 }
 
 /*
@@ -196,19 +211,6 @@ WizardExport AESInfo *AcquireAESInfo(void)
 %
 */
 
-static inline void AddRoundKey(const unsigned int *ciphertext,
-  const unsigned int *key,unsigned int *plaintext)
-{
-   ssize_t
-    i;
-
-  /*
-    Xor corresponding text input and round key input bytes.
-  */
-  for (i=0; i < 4; i++)
-    plaintext[i]=key[i] ^ ciphertext[i];
-}
-
 static inline unsigned int ByteMultiply(const unsigned char alpha,
   const unsigned char beta)
 {
@@ -253,61 +255,31 @@ static inline unsigned int ByteSubTransform(const unsigned int x,
   return(key);
 }
 
-static void FinalizeRoundKey(const unsigned int *ciphertext,
-  const unsigned int *key,unsigned char *plaintext)
-{
-   unsigned char
-    *p;
-
-   unsigned int
-    i,
-    j;
-
-  unsigned int
-    value;
-
-  /*
-    The round key is XORed with the result of the mix-column transformation.
-  */
-  p=plaintext;
-  for (i=0; i < 4; i++)
-  {
-    value=ciphertext[i] ^ key[i];
-    for (j=0; j < 4; j++)
-      *p++=(value >> (8*j)) & 0xff;
-  }
-  /*
-    Reset registers.
-  */
-  SecureWipe(&value,sizeof(value));
+/*
+  Word access and round primitives.  The round functions are unrolled by column
+  and the state is held in local words, so no per-word function calls or index
+  lookups are required.
+*/
+#define LoadAESWord(p) \
+  (((unsigned int) ((p)[0]) <<  0) | \
+   ((unsigned int) ((p)[1]) <<  8) | \
+   ((unsigned int) ((p)[2]) << 16) | \
+   ((unsigned int) ((p)[3]) << 24))
+#define StoreAESWord(p,value) \
+{ \
+  (p)[0]=(unsigned char) ((value) >>  0); \
+  (p)[1]=(unsigned char) ((value) >>  8); \
+  (p)[2]=(unsigned char) ((value) >> 16); \
+  (p)[3]=(unsigned char) ((value) >> 24); \
 }
-
-static void InitializeRoundKey(const unsigned char *ciphertext,
-  const unsigned int *key,unsigned int *plaintext)
-{
-   const unsigned char
-    *p;
-
-   unsigned int
-    i,
-    j;
-
-  unsigned int
-    value;
-
-  p=ciphertext;
-  for (i=0; i < 4; i++)
-  {
-    value=0;
-    for (j=0; j < 4; j++)
-      value|=((unsigned int) *p++ << (8*j));
-    plaintext[i]=key[i] ^ value;
-  }
-  /*
-    Reset registers.
-  */
-  SecureWipe(&value,sizeof(value));
-}
+#define MixAESColumn(table,a,b,c,d) \
+  (table[(a) & 0xff] ^ \
+   RotateLeft(table[((b) >> 8) & 0xff] ^ \
+   RotateLeft(table[((c) >> 16) & 0xff] ^ \
+   RotateLeft(table[((d) >> 24) & 0xff]))))
+#define FinalAESColumn(s_box,a,b,c,d) \
+  ByteSubTransform(((a) & 0x000000ffU) | ((b) & 0x0000ff00U) | \
+    ((c) & 0x00ff0000U) | ((d) & 0xff000000U),s_box)
 
 static inline unsigned int RotateLeft(const unsigned int x)
 {
@@ -317,16 +289,7 @@ static inline unsigned int RotateLeft(const unsigned int x)
 WizardExport void DecipherAESBlock(AESInfo *aes_info,
   const unsigned char *ciphertext,unsigned char *plaintext)
 {
-  static int
-    map[4][4] =
-    {
-      { 0, 1, 2, 3 },
-      { 3, 0, 1, 2 },
-      { 2, 3, 0, 1 },
-      { 1, 2, 3, 0 }
-    };
-
-  static unsigned char
+  static const unsigned char
     InverseSBox[256] =
     {
        82,   9, 106, 213,  48,  54, 165,  56, 191,  64, 163, 158, 129, 243,
@@ -350,8 +313,8 @@ WizardExport void DecipherAESBlock(AESInfo *aes_info,
        85,  33,  12, 125,
     };
 
-  static unsigned int
-    I[] =
+  static const unsigned int
+    I[256] =
     {
       0x50a7f451U, 0x5365417eU, 0xc3a4171aU, 0x965e273aU, 0xcb6bab3bU,
       0xf1459d1fU, 0xab58faacU, 0x9303e34bU, 0x55fa3020U, 0xf66d76adU,
@@ -407,12 +370,13 @@ WizardExport void DecipherAESBlock(AESInfo *aes_info,
       0x4257b8d0U
     };
 
-   ssize_t
-    i,
-    j;
+  ssize_t
+    i;
+
+  const unsigned int
+    *round_key;
 
   unsigned int
-    alpha,
     key[4],
     text[4];
 
@@ -425,33 +389,44 @@ WizardExport void DecipherAESBlock(AESInfo *aes_info,
     (aes_info->rounds <= 14));
   WizardAssert(CipherDomain,ciphertext != (const unsigned char *) NULL);
   WizardAssert(CipherDomain,plaintext != (unsigned char *) NULL);
-  (void) memset(text,0,sizeof(text));
-  InitializeRoundKey(ciphertext,aes_info->decipher_key+4*aes_info->rounds,text);
-  for (i=aes_info->rounds-1; i > 0;  i--)
+  round_key=aes_info->decipher_key+4*aes_info->rounds;
+  for (i=0; i < 4; i++)
+    text[i]=LoadAESWord(ciphertext+4*i) ^ round_key[i];
+  for (i=1; i < aes_info->rounds; i++)
   {
     /*
       This linear mixing step undiffuses the bits over multiple rounds.
     */
-    for (j=0; j < 4; j++)
-      key[j]=I[text[j] & 0xff] ^
-        RotateLeft(I[(text[map[1][j]] >> 8) & 0xff] ^
-        RotateLeft(I[(text[map[2][j]] >> 16) & 0xff] ^
-        RotateLeft(I[(text[map[3][j]] >> 24) & 0xff])));
-    AddRoundKey(key,aes_info->decipher_key+4*i,text);
+    round_key-=4;
+    key[0]=MixAESColumn(I,text[0],text[3],text[2],text[1]) ^
+      round_key[0];
+    key[1]=MixAESColumn(I,text[1],text[0],text[3],text[2]) ^
+      round_key[1];
+    key[2]=MixAESColumn(I,text[2],text[1],text[0],text[3]) ^
+      round_key[2];
+    key[3]=MixAESColumn(I,text[3],text[2],text[1],text[0]) ^
+      round_key[3];
+    text[0]=key[0];
+    text[1]=key[1];
+    text[2]=key[2];
+    text[3]=key[3];
   }
+  round_key-=4;
+  key[0]=FinalAESColumn(InverseSBox,text[0],text[3],text[2],text[1]) ^
+    round_key[0];
+  key[1]=FinalAESColumn(InverseSBox,text[1],text[0],text[3],text[2]) ^
+    round_key[1];
+  key[2]=FinalAESColumn(InverseSBox,text[2],text[1],text[0],text[3]) ^
+    round_key[2];
+  key[3]=FinalAESColumn(InverseSBox,text[3],text[2],text[1],text[0]) ^
+    round_key[3];
   for (i=0; i < 4; i++)
-  {
-    alpha=(text[i] & 0x000000ff) | ((text[map[1][i]]) & 0x0000ff00) |
-      ((text[map[2][i]]) & 0x00ff0000) | ((text[map[3][i]]) & 0xff000000);
-    key[i]=ByteSubTransform(alpha,InverseSBox);
-  }
-  FinalizeRoundKey(key,aes_info->decipher_key,plaintext);
+    StoreAESWord(plaintext+4*i,key[i]);
   /*
     Reset registers.
   */
-  SecureWipe(&alpha,sizeof(alpha));
-  SecureWipe(key,sizeof(key));
-  SecureWipe(text,sizeof(text));
+  WipeAESState(key);
+  WipeAESState(text);
 }
 
 /*
@@ -537,21 +512,11 @@ WizardExport AESInfo *DestroyAESInfo(AESInfo *aes_info)
 WizardExport void EncipherAESBlock(AESInfo *aes_info,
   const unsigned char *plaintext,unsigned char *ciphertext)
 {
-   ssize_t
-    i,
-    j;
+  ssize_t
+    i;
 
-  static int
-    map[4][4] =
-    {
-      { 0, 1, 2, 3 },
-      { 1, 2, 3, 0 },
-      { 2, 3, 0, 1 },
-      { 3, 0, 1, 2 }
-    };
-
-  static unsigned int
-    D[] =
+  static const unsigned int
+    D[256] =
     {
       0xa56363c6U, 0x847c7cf8U, 0x997777eeU, 0x8d7b7bf6U, 0x0df2f2ffU,
       0xbd6b6bd6U, 0xb16f6fdeU, 0x54c5c591U, 0x50303060U, 0x03010102U,
@@ -607,8 +572,10 @@ WizardExport void EncipherAESBlock(AESInfo *aes_info,
       0x3a16162cU
     };
 
+  const unsigned int
+    *round_key;
+
   unsigned int
-    alpha,
     key[4],
     text[4];
 
@@ -621,33 +588,44 @@ WizardExport void EncipherAESBlock(AESInfo *aes_info,
     (aes_info->rounds <= 14));
   WizardAssert(CipherDomain,plaintext != (const unsigned char *) NULL);
   WizardAssert(CipherDomain,ciphertext != (unsigned char *) NULL);
-  (void) memset(text,0,sizeof(text));
-  InitializeRoundKey(plaintext,aes_info->encipher_key,text);
+  round_key=aes_info->encipher_key;
+  for (i=0; i < 4; i++)
+    text[i]=LoadAESWord(plaintext+4*i) ^ round_key[i];
   for (i=1; i < aes_info->rounds; i++)
   {
     /*
       Linear mixing step: cause diffusion of the bits over multiple rounds.
     */
-    for (j=0; j < 4; j++)
-      key[j]=D[text[j] & 0xff] ^
-        RotateLeft(D[(text[map[1][j]] >> 8) & 0xff] ^
-        RotateLeft(D[(text[map[2][j]] >> 16) & 0xff] ^
-        RotateLeft(D[(text[map[3][j]] >> 24) & 0xff])));
-    AddRoundKey(key,aes_info->encipher_key+4*i,text);
+    round_key+=4;
+    key[0]=MixAESColumn(D,text[0],text[1],text[2],text[3]) ^
+      round_key[0];
+    key[1]=MixAESColumn(D,text[1],text[2],text[3],text[0]) ^
+      round_key[1];
+    key[2]=MixAESColumn(D,text[2],text[3],text[0],text[1]) ^
+      round_key[2];
+    key[3]=MixAESColumn(D,text[3],text[0],text[1],text[2]) ^
+      round_key[3];
+    text[0]=key[0];
+    text[1]=key[1];
+    text[2]=key[2];
+    text[3]=key[3];
   }
+  round_key+=4;
+  key[0]=FinalAESColumn(SBox,text[0],text[1],text[2],text[3]) ^
+    round_key[0];
+  key[1]=FinalAESColumn(SBox,text[1],text[2],text[3],text[0]) ^
+    round_key[1];
+  key[2]=FinalAESColumn(SBox,text[2],text[3],text[0],text[1]) ^
+    round_key[2];
+  key[3]=FinalAESColumn(SBox,text[3],text[0],text[1],text[2]) ^
+    round_key[3];
   for (i=0; i < 4; i++)
-  {
-    alpha=(text[i] & 0x000000ff) | ((text[map[1][i]]) & 0x0000ff00) |
-      ((text[map[2][i]]) & 0x00ff0000) | ((text[map[3][i]]) & 0xff000000);
-    key[i]=ByteSubTransform(alpha,SBox);
-  }
-  FinalizeRoundKey(key,aes_info->encipher_key+4*aes_info->rounds,ciphertext);
+    StoreAESWord(ciphertext+4*i,key[i]);
   /*
     Reset registers.
   */
-  SecureWipe(&alpha,sizeof(alpha));
-  SecureWipe(key,sizeof(key));
-  SecureWipe(text,sizeof(text));
+  WipeAESState(key);
+  WipeAESState(text);
 }
 
 /*

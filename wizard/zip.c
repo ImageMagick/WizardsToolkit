@@ -45,15 +45,19 @@
 #include "wizard/exception-private.h"
 #include "wizard/memory_.h"
 #include "wizard/zip.h"
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
 #include "zlib.h"
+#endif
 
 /*
   Typedef declarations.
 */
 struct _ZIPInfo
 {
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
   z_stream
     stream;
+#endif
 
   StringInfo
     *chaos;
@@ -198,6 +202,7 @@ WizardExport ZIPInfo *DestroyZIPInfo(ZIPInfo *zip_info)
 %
 */
 
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
 static voidpf AcquireZIPMemory(voidpf context,uInt items,uInt size)
 {
   return((voidpf) AcquireQuantumMemory(items,size));
@@ -208,9 +213,12 @@ static void RelinquishZIPMemory(voidpf context,voidpf memory)
   memory=RelinquishWizardMemory(memory);
 }
 
+#endif
+
 WizardExport WizardBooleanType IncreaseZIP(ZIPInfo *zip_info,
   const StringInfo *message,ExceptionInfo *exception)
 {
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
   int
     status;
 
@@ -264,6 +272,11 @@ WizardExport WizardBooleanType IncreaseZIP(ZIPInfo *zip_info,
       return(WizardFalse);
     }
   return(WizardTrue);
+#else
+  (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+    "unable to increase entropy `%s'","ZLIB delegate support not builtin");
+  return(WizardFalse);
+#endif
 }
 
 /*
@@ -299,6 +312,7 @@ WizardExport WizardBooleanType IncreaseZIP(ZIPInfo *zip_info,
 WizardExport WizardBooleanType RestoreZIP(ZIPInfo *zip_info,const size_t length,
   const StringInfo *message,ExceptionInfo *exception)
 {
+#if defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
   int
     status;
 
@@ -352,4 +366,9 @@ WizardExport WizardBooleanType RestoreZIP(ZIPInfo *zip_info,const size_t length,
       return(WizardFalse);
     }
   return(WizardTrue);
+#else
+  (void) ThrowWizardException(exception,GetWizardModule(),EntropyError,
+    "unable to restore entropy `%s'","ZLIB delegate support not builtin");
+  return(WizardFalse);
+#endif
 }

@@ -52,7 +52,6 @@
 */
 #define SHA3Digestsize  64
 #define SHA3Index(x,y)  (((x) % 5)+5*((y) % 5))
-#define SHA3Lanes  25
 #define SHA3MaximumRate  1536
 #define SHA3PermutationSize  1600
 #define SHA3RotateLeft(x,offset)  ((offset) != 0 ? ((((WizardSizeType) (x)) << \
@@ -90,8 +89,7 @@ struct _SHA3Info
     squeeze;
 
   unsigned int
-    squeeze_bits,
-    rho[SHA3Lanes];
+    squeeze_bits;
 
   WizardSizeType
     rounds[SHA3Rounds];
@@ -272,66 +270,83 @@ static inline void ConvertWordsToBytes(const WizardSizeType *words,
 static void SHA3PermutationOnWords(const SHA3Info *sha_info,
   WizardSizeType *state)
 {
-   ssize_t
-    i;
+#define SHA3Lane(z,x,y,rho)  \
+  T[z]=SHA3RotateLeft(state[(x)+5*(y)] ^ D[x],rho)
+#define SHA3Row(y)  \
+{ \
+  state[(y)+0]=T[(y)+0] ^ ((~T[(y)+1]) & T[(y)+2]); \
+  state[(y)+1]=T[(y)+1] ^ ((~T[(y)+2]) & T[(y)+3]); \
+  state[(y)+2]=T[(y)+2] ^ ((~T[(y)+3]) & T[(y)+4]); \
+  state[(y)+3]=T[(y)+3] ^ ((~T[(y)+4]) & T[(y)+0]); \
+  state[(y)+4]=T[(y)+4] ^ ((~T[(y)+0]) & T[(y)+1]); \
+}
+
+  ssize_t
+    i,
+    x;
+
+  WizardSizeType
+    C[5],
+    D[5],
+    T[25];
 
   for (i=0; i < SHA3Rounds; i++)
   {
-    ssize_t
-      x,
-      y;
-
-    WizardSizeType
-      C[5],
-      D[5],
-      T[25];
-
     /*
       Theta.
     */
     for (x=0; x < 5; x++)
-    {
-      C[x]=0;
-      for (y=0; y < 5; y++)
-        C[x]^=state[SHA3Index(x,y)];
-    }
-    for (x=0; x < 5; x++)
-      D[x]=SHA3RotateLeft(C[(x+1) % 5],1) ^ C[(x+4) % 5];
-    for (x=0; x < 5; x++)
-      for (y=0; y < 5; y++)
-        state[SHA3Index(x,y)]^=D[x];
+      C[x]=state[x] ^ state[x+5] ^ state[x+10] ^ state[x+15] ^ state[x+20];
+    D[0]=SHA3RotateLeft(C[1],1) ^ C[4];
+    D[1]=SHA3RotateLeft(C[2],1) ^ C[0];
+    D[2]=SHA3RotateLeft(C[3],1) ^ C[1];
+    D[3]=SHA3RotateLeft(C[4],1) ^ C[2];
+    D[4]=SHA3RotateLeft(C[0],1) ^ C[3];
     /*
-      Rho.
+      Rho and pi: lane (x,y) moves to lane (y,2*x+3*y); lane 0 stays put.
     */
-    for (x=0; x < 5; x++)
-      for (y=0; y < 5; y++)
-        state[SHA3Index(x,y)]=SHA3RotateLeft(state[SHA3Index(x,y)],
-          (WizardSizeType) sha_info->rho[SHA3Index(x,y)]);
-    /*
-      Pi.
-    */
-    for (x=0; x < 5; x++)
-      for (y=0; y < 5; y++)
-        T[SHA3Index(x,y)]=state[SHA3Index(x,y)];
-    for (x=0; x < 5; x++)
-      for (y=0; y < 5; y++)
-        state[SHA3Index(0*x+1*y,2*x+3*y)]=T[SHA3Index(x,y)];
+    T[0]=state[0] ^ D[0];
+    SHA3Lane(10,1,0,1);
+    SHA3Lane(20,2,0,62);
+    SHA3Lane(5,3,0,28);
+    SHA3Lane(15,4,0,27);
+    SHA3Lane(16,0,1,36);
+    SHA3Lane(1,1,1,44);
+    SHA3Lane(11,2,1,6);
+    SHA3Lane(21,3,1,55);
+    SHA3Lane(6,4,1,20);
+    SHA3Lane(7,0,2,3);
+    SHA3Lane(17,1,2,10);
+    SHA3Lane(2,2,2,43);
+    SHA3Lane(12,3,2,25);
+    SHA3Lane(22,4,2,39);
+    SHA3Lane(23,0,3,41);
+    SHA3Lane(8,1,3,45);
+    SHA3Lane(18,2,3,15);
+    SHA3Lane(3,3,3,21);
+    SHA3Lane(13,4,3,8);
+    SHA3Lane(14,0,4,18);
+    SHA3Lane(24,1,4,2);
+    SHA3Lane(9,2,4,61);
+    SHA3Lane(19,3,4,56);
+    SHA3Lane(4,4,4,14);
     /*
       Chi.
     */
-    for (y=0; y < 5; y++)
-    {
-      for (x=0; x < 5; x++)
-        C[x]=state[SHA3Index(x,y)] ^ ((~state[SHA3Index(x+1,y)]) &
-          state[SHA3Index(x+2,y)]);
-      for (x=0; x< 5; x++)
-        state[SHA3Index(x,y)]=C[x];
-     }
+    SHA3Row(0);
+    SHA3Row(5);
+    SHA3Row(10);
+    SHA3Row(15);
+    SHA3Row(20);
     /*
       Iota.
     */
-    state[SHA3Index(0,0)]^=sha_info->rounds[i];
+    state[0]^=sha_info->rounds[i];
   }
+  /*
+    Reset registers.
+  */
+  (void) ResetWizardMemory(T,0,sizeof(T));
 }
 
 static inline void SHA3Permutation(const SHA3Info *sha_info,
@@ -664,30 +679,6 @@ static inline void SHA3InitializeRoundConstants(SHA3Info *sha_info)
   }
 }
 
-static inline void SHA3InitializeRho(SHA3Info *sha_info)
-{
-   ssize_t
-    i;
-
-  ssize_t
-    x,
-    y;
-
-  sha_info->rho[SHA3Index(0,0)]=0;
-  x=1;
-  y=0;
-  for (i=0; i < 24; i++)
-  {
-    ssize_t
-      z;
-
-    sha_info->rho[SHA3Index(x,y)]=(unsigned int) (((i+1)*(i+2)/2) % 64);
-    z=x;
-    x=(0*x+1*y) % 5;
-    y=(2*z+3*y) % 5;
-  }
-}
-
 static inline WizardBooleanType InitializeSponge(SHA3Info *sha_info,
   const unsigned int rate,const unsigned int capacity)
 {
@@ -696,7 +687,6 @@ static inline WizardBooleanType InitializeSponge(SHA3Info *sha_info,
   if ((rate <= 0) || (rate >= 1600) || ((rate % 64) != 0))
     return(WizardFalse);
   SHA3InitializeRoundConstants(sha_info);
-  SHA3InitializeRho(sha_info);
   sha_info->rate=rate;
   sha_info->capacity=capacity;
   sha_info->blocksize=rate/8;  /* the HMAC block size is the sponge rate */

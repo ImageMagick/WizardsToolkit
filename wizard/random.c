@@ -165,6 +165,23 @@ static StringInfo
 %    o hash: the hash type.
 %
 */
+
+static void DeriveRandomDigest(HMACInfo *hmac_info,const StringInfo *key,
+  const char *label)
+{
+  StringInfo
+    *message;
+
+  /*
+    Key the HMAC and leave HMAC(key,label) in its digest.  The digest reveals
+    nothing about the key, so it is safe to store.  Labels are shorter than the
+    nonce SetRandomKey() hashes, so the two never collide.
+  */
+  message=StringToStringInfo(label);
+  ConstructHMAC(hmac_info,key,message);
+  message=DestroyStringInfo(message);
+}
+
 WizardExport RandomInfo *AcquireRandomInfo(const HashType hash)
 {
   ExceptionInfo
@@ -172,9 +189,6 @@ WizardExport RandomInfo *AcquireRandomInfo(const HashType hash)
 
   RandomInfo
     *random_info;
-
-  WizardBooleanType
-    status;
 
   StringInfo
     *entropy,
@@ -211,7 +225,7 @@ WizardExport RandomInfo *AcquireRandomInfo(const HashType hash)
   if (nonce == (StringInfo *) NULL)
     ThrowFatalException(RandomFatalError,"Failed to initialize random "
       "reservoir `%s'");
-  InitializeHMAC(random_info->hmac_info,nonce);
+  DeriveRandomDigest(random_info->hmac_info,nonce,"random nonce");
   SetStringInfoLength(nonce,(GetHMACDigestsize(random_info->hmac_info)+1)/2);
   SetStringInfo(nonce,GetHMACDigest(random_info->hmac_info));
   SetStringInfo(random_info->nonce,nonce);
@@ -223,16 +237,16 @@ WizardExport RandomInfo *AcquireRandomInfo(const HashType hash)
   if (entropy == (StringInfo *) NULL)
     ThrowFatalException(RandomFatalError,"Failed to initialize random "
       "reservoir `%s'");
-  InitializeHMAC(random_info->hmac_info,entropy);
-  SetStringInfo(random_info->reservoir,GetHMACDigest(random_info->hmac_info));
-  status=SaveEntropyToReservoir(random_info,exception);
+  DeriveRandomDigest(random_info->hmac_info,entropy,"random reservoir");
+  (void) SaveEntropyToReservoir(random_info,exception);
+  ResetStringInfo(entropy);
   entropy=DestroyStringInfo(entropy);
+  /*
+    The reservoir carries entropy over to the next session.  It is a supplement
+    to the system entropy source, so carry on if it cannot be saved (e.g. there
+    is no writable home directory).
+  */
   exception=DestroyExceptionInfo(exception);
-  if (status == WizardFalse)
-    {
-      random_info=DestroyRandomInfo(random_info);
-      return((RandomInfo *) NULL);
-    }
   /*
     Seed pseudo random number generator.
   */

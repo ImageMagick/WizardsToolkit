@@ -36,9 +36,11 @@
 
 // Define to use the bzip2 compression library
 #define HasBZLIB
+#define WIZARDSTOOLKIT_BZLIB_DELEGATE  1
 
 // Define to use the zlib ZIP compression library
 #define HasZLIB
+#define WIZARDSTOOLKIT_ZLIB_DELEGATE  1
 
 // Define to enable self-contained, embeddable, zero-configuration
 // Wizard's Toolkit (experimental)

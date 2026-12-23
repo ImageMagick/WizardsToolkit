@@ -30,9 +30,36 @@ supported: decipher them with an earlier release and encipher them again.
 - SHA3 hashes now follow FIPS 202 (they computed the original Keccak padding),
   and HMAC-SHA3 uses the sponge rate as its block size.  `SHA3` is an alias
   for SHA3-256.
+- `decipher` refuses content that has no HMAC unless `-hmac None` is given.
+  The cipher properties are not keyed, so anyone could rewrite them to say
+  there is no HMAC and then alter the ciphertext undetected.
+- `encipher -cipher Chacha` keyed the cipher with only 128 bits at the default
+  key length of 512 bits; it now always uses a 256-bit key.
+- Parsing the cipher properties wrote one byte past a stack buffer when a key
+  name was `WizardPathExtent` characters or longer.  The properties size is
+  now limited to 1 MiB, and LZMA decompression to the memory level 9 requires.
+- The random reservoir and the initial generator nonce were always zero.  They
+  are now derived from the gathered entropy with a labeled HMAC.
+- Passphrases, secret keys, private keys, and shared secrets are zeroed before
+  their memory is released.
 
 ### Fixed
 
+- `encipher` and `decipher` destroyed the input when both filenames named the
+  same file; they now refuse.
+- `encipher` and `decipher` exited with status 0 and left truncated output if
+  the last buffered write failed (e.g. a full disk).
+- `decipher` no longer truncates or removes an existing output file when the
+  content is not recognized or authentication fails.
+- `cipher-info` and `decipher` looped forever on binary content, and
+  `cipher-info` exited with status 0 if a file could not be opened.
+- The documented `-random` option was not recognized.
+- `encipher` did not escape XML markup characters in the filename.
+- `decipher` reported a spurious error when writing to standard output.
+- The utilities failed an assertion if the home directory was not writable.
+- `--without-bzlib` and `--without-zlib` failed to link.
+- `make check` failed when building outside the source directory, and the
+  `decipher` test compared a file with itself.
 - `decipher` corrupted or rejected content whose final chunk was a multiple
   of the cipher block size (the padding block was zeroed before it was
   written).  Every chunk now carries its own padding (none in CFB mode), and
@@ -59,6 +86,11 @@ supported: decipher them with an earlier release and encipher them again.
   read's length, overflowing the heap after a short read (pipes, FIFOs).
 - Twofish shifted bytes into the sign bit of an `int` (undefined behavior).
 - Memory leaks in `digest`, `keyring`, and the `decipher` error paths.
+
+### Performance
+
+- Deriving a key from a passphrase is about 2.5 times faster, AES 1.8 times, and
+  SHA-3 4 times (x86-64, gcc -O2).
 
 ### Added
 

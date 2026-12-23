@@ -2,7 +2,7 @@
 
 **Wizard's Toolkit** is a collection of command-line utilities and a cross-platform C API for encryption, decryption, and message authentication. Use the utilities to protect and verify files from the shell, or embed the library in your own projects to take advantage of its encryption and hashing methods.
 
-[![Release](https://img.shields.io/badge/release-1.0.9--4-blue)](https://github.com/ImageMagick/WizardsToolkit)
+[![Release](https://img.shields.io/badge/release-1.0.10--0-blue)](https://github.com/ImageMagick/WizardsToolkit)
 [![License](https://img.shields.io/badge/license-Apache%202.0%20(derived)-green)](#license)
 
 ---
@@ -34,7 +34,7 @@ In addition, the toolkit includes a cross-platform **C API** offering a broad ra
 
 Wizard's Toolkit is free software. It is delivered as either a ready-to-run binary distribution or as source code that you may use, copy, modify, and distribute in both open-source and proprietary applications. It is distributed under a derived Apache 2.0 license (see [License](#license)).
 
-> **Current release:** Wizard's Toolkit **1.0.9-4**
+> **Current release:** Wizard's Toolkit **1.0.10-0**
 
 ## Features and Capabilities
 
@@ -56,10 +56,10 @@ The C API exposes the same building blocks, along with many supporting facilitie
 
 #### Cryptography and Authentication
 
-- **Secure hashing:** MD5, SHA-1, SHA-224, SHA-256, SHA-384, and SHA-512
+- **Secure hashing:** SHA-224, SHA-256, SHA-384, SHA-512, and SHA-3 (MD5 and SHA-1 are provided for compatibility only)
 - **Keyed-hash message authentication:** generate a keyed hash (HMAC) to verify the integrity and authenticity of a message
-- **Encryption and decryption:** encipher and decipher messages with AES, Serpent, and Twofish
-- **User authentication:** authenticate a user (currently, only secret-key authentication is supported)
+- **Encryption and decryption:** encipher and decipher messages with AES, ChaCha20, Serpent, and Twofish
+- **User authentication:** authenticate with a passphrase-protected secret key, or with an ML-KEM-1024 public key
 - **Random numbers:** generate cryptographically strong random numbers
 - **Entropy enhancement:** increase entropy through message compression
 - **Checksums:** compute a cyclic redundancy check (CRC)
@@ -102,6 +102,34 @@ You can use Wizard's Toolkit in either of two ways:
 
 1. **Binary distribution:** download a ready-to-run build for your platform from the [project website](https://wizard.imagemagick.org).
 2. **Source code:** clone or download the source from the [GitHub repository](https://github.com/ImageMagick/WizardsToolkit) and build it for your platform.
+
+To build from source on a Unix-like system:
+
+```sh
+./configure
+make
+make check
+make install
+```
+
+The bzip2, zlib, and liblzma delegate libraries are optional; exclude one with `--without-bzlib`, `--without-zlib`, or `--without-lzma`. Content enciphered with a compression method can only be deciphered by a build that includes the matching delegate.
+
+To encipher and decipher a file with a passphrase:
+
+```sh
+encipher plaintext.txt secret.cip
+decipher secret.cip plaintext.txt
+```
+
+To encipher for someone else, use their public key; they alone can decipher it:
+
+```sh
+keyring -generate public.key                       # recipient
+encipher -public-key public.key plaintext.txt secret.cip   # sender
+decipher secret.cip plaintext.txt                  # recipient
+```
+
+Keys are stored in `$WIZARD_HOME/keyring.xdm` or `~/.wizard/keyring.xdm`. Back up this file: without it, your content cannot be recovered.
 
 For detailed installation instructions, command-line usage, and API documentation, see the project website.
 

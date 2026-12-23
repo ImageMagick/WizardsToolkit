@@ -286,6 +286,12 @@ static void SecureWipe(void *memory,const size_t length)
     p[i]=0;
 }
 
+static StringInfo *DestroySecretString(StringInfo *string_info)
+{
+  SecureWipe(GetStringInfoDatum(string_info),GetStringInfoLength(string_info));
+  return(DestroyStringInfo(string_info));
+}
+
 static inline WizardSizeType RotateKeccakLane(const WizardSizeType lane,const unsigned int count)
 {
   /*
@@ -829,7 +835,7 @@ static StringInfo *SetMLKEMString(StringInfo *string_info,
     Replace a StringInfo member with a copy of the given bytes.
   */
   if (string_info != (StringInfo *) NULL)
-    string_info=DestroyStringInfo(string_info);
+    string_info=DestroySecretString(string_info);
   string_info=AcquireStringInfo(length);
   SetStringInfoDatum(string_info,datum);
   return(string_info);
@@ -943,11 +949,11 @@ WizardExport MLKEMInfo *DestroyMLKEMInfo(MLKEMInfo *mlkem_info)
   if (mlkem_info->random_info != (RandomInfo *) NULL)
     mlkem_info->random_info=DestroyRandomInfo(mlkem_info->random_info);
   if (mlkem_info->shared_secret != (StringInfo *) NULL)
-    mlkem_info->shared_secret=DestroyStringInfo(mlkem_info->shared_secret);
+    mlkem_info->shared_secret=DestroySecretString(mlkem_info->shared_secret);
   if (mlkem_info->public_key != (StringInfo *) NULL)
     mlkem_info->public_key=DestroyStringInfo(mlkem_info->public_key);
   if (mlkem_info->private_key != (StringInfo *) NULL)
-    mlkem_info->private_key=DestroyStringInfo(mlkem_info->private_key);
+    mlkem_info->private_key=DestroySecretString(mlkem_info->private_key);
   if (mlkem_info->id != (StringInfo *) NULL)
     mlkem_info->id=DestroyStringInfo(mlkem_info->id);
   if (mlkem_info->ciphertext != (StringInfo *) NULL)
@@ -1179,7 +1185,7 @@ WizardExport WizardBooleanType GenerateMLKEMKeysFromSeed(MLKEMInfo *mlkem_info,
   if (mlkem_info->public_key != (StringInfo *) NULL)
     mlkem_info->public_key=DestroyStringInfo(mlkem_info->public_key);
   if (mlkem_info->private_key != (StringInfo *) NULL)
-    mlkem_info->private_key=DestroyStringInfo(mlkem_info->private_key);
+    mlkem_info->private_key=DestroySecretString(mlkem_info->private_key);
   mlkem_info->public_key=AcquireStringInfo(MLKEMPublicKeyLength);
   mlkem_info->private_key=AcquireStringInfo(MLKEMPrivateKeyLength);
   ek=GetStringInfoDatum(mlkem_info->public_key);

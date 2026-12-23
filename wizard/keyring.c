@@ -615,7 +615,8 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
       id=StringInfoToHexString(keyring_info->id);
       (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
         "unable to import key `%s' (it is already in the keyring): %s",id,
-        keyring_info->path);
+        keyring_info->path != (char *) NULL ? keyring_info->path :
+        KeyringFilename);
       id=DestroyString(id);
       import_info=DestroyKeyringInfo(import_info);
       return(WizardFalse);
@@ -624,7 +625,12 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
   file_info=AcquireFileInfo(keyring_info->path,KeyringFilename,WriteFileMode,
     exception);
   if (file_info == (FileInfo *) NULL)
-    return(WizardFalse);
+    {
+      (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
+        "unable to open or lock keyring `%s': %s",keyring_info->path !=
+        (char *) NULL ? keyring_info->path : KeyringFilename,strerror(errno));
+      return(WizardFalse);
+    }
   magick=GetWizardMagick(WizardMagick,sizeof(WizardMagick));
   status=WriteFileChunk(file_info,GetStringInfoDatum(magick),
     GetStringInfoLength(magick));
@@ -743,7 +749,7 @@ WizardExport WizardBooleanType PrintKeyringProperties(const char *path,
   (void) ConcatenateString(&keyring_rdf,message);
   (void) ConcatenateString(&keyring_rdf,"</keyring:modify-date>\n");
   (void) ConcatenateString(&keyring_rdf,"    <keyring:create-date>");
-  (void) FormatWizardTime(properties->st_mtime,WizardPathExtent,message);
+  (void) FormatWizardTime(properties->st_ctime,WizardPathExtent,message);
   (void) ConcatenateString(&keyring_rdf,message);
   (void) ConcatenateString(&keyring_rdf,"</keyring:create-date>\n");
   (void) ConcatenateString(&keyring_rdf,"    <keyring:timestamp>");

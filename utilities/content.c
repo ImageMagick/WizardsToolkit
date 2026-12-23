@@ -46,6 +46,7 @@
 #include "wizard/blob-private.h"
 #include "wizard/exception-private.h"
 #include "wizard/string-private.h"
+#include "wizard/utility-private.h"
 #include "content.h"
 
 /*
@@ -83,7 +84,13 @@ WizardExport ContentInfo *AcquireContentInfo(void)
   content_info->authenticate_method=SecretAuthenticateMethod;
   content_info->key_hash=SHA2256Hash;
   content_info->key_length=512;
+#if defined(WIZARDSTOOLKIT_BZLIB_DELEGATE)
   content_info->entropy=BZIPEntropy;
+#elif defined(WIZARDSTOOLKIT_ZLIB_DELEGATE)
+  content_info->entropy=ZIPEntropy;
+#else
+  content_info->entropy=NoEntropy;
+#endif
   content_info->level=6;
   content_info->hmac=SHA2256Hash;
   content_info->random_hash=SHA2256Hash;
@@ -389,6 +396,9 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
   ssize_t
     type;
 
+  long
+    extent;
+
   ssize_t
     count;
 
@@ -436,7 +446,7 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
               break;
             if (c == (int) '=')
               break;
-            if ((size_t) (p-key) < WizardPathExtent)
+            if ((size_t) (p-key) < (WizardPathExtent-1))
               *p++=(char) c;
             c=ReadBlobByte(cipher_blob);
           } while (c != EOF);
@@ -464,6 +474,8 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
                   }
                 if (options == (char *) NULL)
                   {
+                    if (digest != (char *) NULL)
+                      digest=DestroyString(digest);
                     (void) ThrowWizardException(exception,GetWizardModule(),
                       ResourceError,"memory allocation failed: `%s'",
                       GetBlobFilename(cipher_blob));
@@ -488,7 +500,10 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
               if (LocaleCompare(key,"bytes") == 0)
                 {
                   StripString(options);
-                  bytes=(size_t) StringToLong(options);
+                  extent=StringToLong(options);
+                  bytes=0;
+                  if ((extent > 0) && (extent <= MaxCipherPropertiesExtent))
+                    bytes=(size_t) extent;
                   break;
                 }
               break;
@@ -499,6 +514,8 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
               if (LocaleCompare(key,"digest") == 0)
                 {
                   StripString(options);
+                  if (digest != (char *) NULL)
+                    digest=DestroyString(digest);
                   digest=AcquireString(options);
                   break;
                 }
@@ -512,9 +529,13 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
         c=ReadBlobByte(cipher_blob);
     }
     options=DestroyString(options);
+    if ((c != '>') && (c != EOF) && (isgraph(c) == 0))
+      c=ReadBlobByte(cipher_blob);  /* always make progress */
   }
   if ((bytes == 0) || (digest == (char *) NULL))
     {
+      if (digest != (char *) NULL)
+        digest=DestroyString(digest);
       (void) ThrowWizardException(exception,GetWizardModule(),AuthenticateError,
         "authentication error: `%s'",GetBlobFilename(cipher_blob));
       return(WizardFalse);
@@ -526,7 +547,13 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
   properties=AcquireStringInfo(bytes);
   count=ReadBlob(cipher_blob,bytes,GetStringInfoDatum(properties));
   if (count != (ssize_t) bytes)
-    ThrowFileException(exception,FileError,GetBlobFilename(cipher_blob));
+    {
+      digest=DestroyString(digest);
+      properties=DestroyStringInfo(properties);
+      (void) ThrowWizardException(exception,GetWizardModule(),FileError,
+        "truncated cipher properties: `%s'",GetBlobFilename(cipher_blob));
+      return(WizardFalse);
+    }
   GetStringInfoDatum(properties)[bytes]='\0';
   hash_info=AcquireHashInfo(SHA2256Hash);
   InitializeHash(hash_info);
@@ -590,7 +617,7 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
 
             method=ParseWizardOption(WizardAuthenticateOptions,WizardFalse,
               content);
-            if (method < 0)
+            if (method <= (ssize_t) UndefinedAuthenticate)
               (void) ThrowWizardException(exception,GetWizardModule(),
                 OptionError,"unrecognized authentication method: `%s'",content);
             content_info->authenticate_method=(AuthenticateMethod) method;
@@ -631,7 +658,7 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
         if (strcmp(tag,"entropy") == 0)
           {
             type=ParseWizardOption(WizardEntropyOptions,WizardFalse,content);
-            if (type < 0)
+            if (type < (ssize_t) NoEntropy)
               (void) ThrowWizardException(exception,GetWizardModule(),
                 OptionError,"unrecognized entropy type: `%s'",content);
             content_info->entropy=(EntropyType) type;
@@ -644,7 +671,7 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
         if (strcmp(tag,"hmac") == 0)
           {
             type=ParseWizardOption(WizardHashOptions,WizardFalse,content);
-            if (type < 0)
+            if (type < (ssize_t) NoHash)
               (void) ThrowWizardException(exception,GetWizardModule(),
                 OptionError,"unrecognized HMAC hash: `%s'",content);
             content_info->hmac=(HashType) type;
@@ -666,7 +693,7 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
         if (strcmp(tag,"key-hash") == 0)
           {
             type=ParseWizardOption(WizardHashOptions,WizardFalse,content);
-            if (type < 0)
+            if (type <= (ssize_t) NoHash)
               (void) ThrowWizardException(exception,GetWizardModule(),
                 OptionError,"unrecognized key hash: `%s'",content);
             content_info->key_hash=(HashType) type;
@@ -699,7 +726,7 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
         if (strcmp(tag,"mode") == 0)
           {
             type=ParseWizardOption(WizardModeOptions,WizardFalse,content);
-            if (type < 0)
+            if (type <= (ssize_t) UndefinedMode)
               (void) ThrowWizardException(exception,GetWizardModule(),
                 OptionError,"unrecognized cipher mode: `%s'",content);
             content_info->mode=(CipherMode) type;
@@ -757,7 +784,7 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
         if (strcmp(tag,"type") == 0)
           {
             type=ParseWizardOption(WizardCipherOptions,WizardFalse,content);
-            if (type < 0)
+            if (type <= (ssize_t) NoCipher)
               (void) ThrowWizardException(exception,GetWizardModule(),
                 OptionError,"unrecognized cipher type: `%s'",content);
             content_info->cipher=(CipherType) type;
@@ -825,6 +852,59 @@ WizardExport WizardBooleanType GetContentInfo(ContentInfo *content_info,
   return(WizardTrue);
 }
 
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   I s S a m e C o n t e n t                                                 %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  IsSameContent() returns WizardTrue if both filenames refer to the same file
+%  on disk.  Opening the output truncates it, so enciphering or deciphering a
+%  file onto itself would destroy the input before it is read.
+%
+%  The format of the IsSameContent method is:
+%
+%      WizardBooleanType IsSameContent(const char *source,
+%        const char *destination)
+%
+%  A description of each parameter follows:
+%
+%    o source: The input filename.
+%
+%    o destination: The output filename.
+%
+*/
+WizardExport WizardBooleanType IsSameContent(const char *source,
+  const char *destination)
+{
+  struct stat
+    destination_properties,
+    source_properties;
+
+  WizardAssert(CipherDomain,source != (const char *) NULL);
+  WizardAssert(CipherDomain,destination != (const char *) NULL);
+  if ((strcmp(source,"-") == 0) || (strcmp(destination,"-") == 0))
+    return(WizardFalse);
+  if (stat_utf8(source,&source_properties) != 0)
+    return(WizardFalse);
+  if (stat_utf8(destination,&destination_properties) != 0)
+    return(WizardFalse);
+  if (S_ISREG(source_properties.st_mode) == 0)
+    return(WizardFalse);
+#if defined(WIZARDSTOOLKIT_WINDOWS_SUPPORT)
+  return(LocaleCompare(source,destination) == 0 ? WizardTrue : WizardFalse);
+#else
+  return((source_properties.st_dev == destination_properties.st_dev) &&
+    (source_properties.st_ino == destination_properties.st_ino) ? WizardTrue :
+    WizardFalse);
+#endif
+}
+
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %                                                                             %
@@ -903,4 +983,42 @@ WizardExport WizardBooleanType PrintCipherProperties(
   if (content_info->version != (char *) NULL)
     (void) fprintf(file,"  Version: %s\n",content_info->version);
   return(ferror(file) != 0 ? WizardFalse : WizardTrue);
+}
+
+/*
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%   R e m o v e C o n t e n t                                                 %
+%                                                                             %
+%                                                                             %
+%                                                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%  RemoveContent() removes incomplete output.  Only regular files are removed:
+%  output may also be a device, a named pipe, or standard output.
+%
+%  The format of the RemoveContent method is:
+%
+%      WizardBooleanType RemoveContent(const char *filename)
+%
+%  A description of each parameter follows:
+%
+%    o filename: The output filename.
+%
+*/
+WizardExport WizardBooleanType RemoveContent(const char *filename)
+{
+  struct stat
+    properties;
+
+  WizardAssert(CipherDomain,filename != (const char *) NULL);
+  if (strcmp(filename,"-") == 0)
+    return(WizardFalse);
+  if (stat_utf8(filename,&properties) != 0)
+    return(WizardFalse);
+  if (S_ISREG(properties.st_mode) == 0)
+    return(WizardFalse);
+  return(remove_utf8(filename) == 0 ? WizardTrue : WizardFalse);
 }

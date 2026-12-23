@@ -96,6 +96,15 @@ struct _SecretInfo
     signature;
 };
 
+static StringInfo *DestroySensitiveStringInfo(StringInfo *string_info)
+{
+  /*
+    Zero keys and passphrases before releasing their memory.
+  */
+  ResetStringInfo(string_info);
+  return(DestroyStringInfo(string_info));
+}
+
 /*
   Constant-time digest comparison so that authentication failures do not leak
   how many leading bytes of the HMAC matched.
@@ -230,21 +239,20 @@ WizardExport WizardBooleanType AuthenticateSecretKey(SecretInfo *secret_info,
   wrap_key=DerivePassphraseKey(phrase,GetKeyringNonce(
     secret_info->keyring_info),PassphraseKeyIterations,PassphraseKeyLength);
   SetCipherKey(secret_info->cipher_info,wrap_key);
-  ResetStringInfo(wrap_key);
-  wrap_key=DestroyStringInfo(wrap_key);
+  wrap_key=DestroySensitiveStringInfo(wrap_key);
   SetCipherNonce(secret_info->cipher_info,GetKeyringNonce(
     secret_info->keyring_info));
   if (secret_info->key != (StringInfo *) NULL)
-    secret_info->key=DestroyStringInfo(secret_info->key);
+    secret_info->key=DestroySensitiveStringInfo(secret_info->key);
   secret_info->key=CloneStringInfo(GetKeyringKey(secret_info->keyring_info));
   (void) DecipherCipher(secret_info->cipher_info,secret_info->key);
   ConstructHMAC(secret_info->hmac_info,phrase,secret_info->key);
-  phrase=DestroyStringInfo(phrase);
+  phrase=DestroySensitiveStringInfo(phrase);
   digest=CloneStringInfo(GetHMACDigest(secret_info->hmac_info));
   status=SecretDigestsEqual(secret_info->id,digest);
   digest=DestroyStringInfo(digest);
   if (status == WizardFalse)
-    secret_info->key=DestroyStringInfo(secret_info->key);
+    secret_info->key=DestroySensitiveStringInfo(secret_info->key);
   return(status);
 }
 
@@ -286,7 +294,7 @@ WizardExport SecretInfo *DestroySecretInfo(SecretInfo *secret_info)
   if (secret_info->nonce != (StringInfo *) NULL)
     secret_info->nonce=DestroyStringInfo(secret_info->nonce);
   if (secret_info->key != (StringInfo *) NULL)
-    secret_info->key=DestroyStringInfo(secret_info->key);
+    secret_info->key=DestroySensitiveStringInfo(secret_info->key);
   if (secret_info->id != (StringInfo *) NULL)
     secret_info->id=DestroyStringInfo(secret_info->id);
   if (secret_info->digest != (StringInfo *) NULL)
@@ -365,13 +373,13 @@ WizardExport WizardBooleanType GenerateSecretKey(SecretInfo *secret_info,
   do
   {
     if (secret_info->key != (StringInfo *) NULL)
-      secret_info->key=DestroyStringInfo(secret_info->key);
+      secret_info->key=DestroySensitiveStringInfo(secret_info->key);
     secret_info->key=GetRandomKey(secret_info->random_info,
       secret_info->key_length/8);
     if (secret_info->key == (StringInfo *) NULL)
       {
         sans=DestroyExceptionInfo(sans);
-        phrase=DestroyStringInfo(phrase);
+        phrase=DestroySensitiveStringInfo(phrase);
         return(WizardFalse);
       }
     ConstructHMAC(secret_info->hmac_info,phrase,secret_info->key);
@@ -382,20 +390,18 @@ WizardExport WizardBooleanType GenerateSecretKey(SecretInfo *secret_info,
     status=ExportKeyringKey(secret_info->keyring_info,sans);
   } while (status != WizardFalse);
   sans=DestroyExceptionInfo(sans);
-  SetKeyringKey(secret_info->keyring_info,secret_info->key);
   SetKeyringNonce(secret_info->keyring_info,secret_info->nonce);
   wrap_key=DerivePassphraseKey(phrase,GetKeyringNonce(
     secret_info->keyring_info),PassphraseKeyIterations,PassphraseKeyLength);
   SetCipherKey(secret_info->cipher_info,wrap_key);
-  ResetStringInfo(wrap_key);
-  wrap_key=DestroyStringInfo(wrap_key);
+  wrap_key=DestroySensitiveStringInfo(wrap_key);
   SetCipherNonce(secret_info->cipher_info,GetKeyringNonce(
     secret_info->keyring_info));
-  key=CloneStringInfo(GetKeyringKey(secret_info->keyring_info));
+  key=CloneStringInfo(secret_info->key);
   (void) EncipherCipher(secret_info->cipher_info,key);
   SetKeyringKey(secret_info->keyring_info,key);
   status=ImportKeyringKey(secret_info->keyring_info,exception);
-  phrase=DestroyStringInfo(phrase);
+  phrase=DestroySensitiveStringInfo(phrase);
   key=DestroyStringInfo(key);
   return(status);
 }
