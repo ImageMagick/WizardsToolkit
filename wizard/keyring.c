@@ -564,6 +564,61 @@ WizardExport const StringInfo *GetKeyringNonce(const KeyringInfo *keyring_info)
 %    o exception: Return any errors or warnings in this structure.
 %
 */
+
+static WizardBooleanType IsKeyringIntact(const char *path,
+  ExceptionInfo *exception)
+{
+  FileInfo
+    *file_info;
+
+  KeyringInfo
+    record;
+
+  size_t
+    signature;
+
+  WizardBooleanType
+    status;
+
+  WizardOffsetType
+    extent,
+    offset;
+
+  /*
+    Keys are appended to the keyring: refuse a file that is not a keyring (we
+    would overwrite it) or one that is damaged (nothing could read the new
+    key).  A missing or empty file is fine, it becomes a new keyring.
+  */
+  file_info=AcquireFileInfo(path,KeyringFilename,ReadFileMode,exception);
+  if (file_info == (FileInfo *) NULL)
+    return(WizardTrue);
+  extent=(WizardOffsetType) GetFileProperties(file_info)->st_size;
+  if (extent == 0)
+    {
+      file_info=DestroyFileInfo(file_info,exception);
+      return(WizardTrue);
+    }
+  status=ReadKeyringHeader(file_info);
+  (void) memset(&record,0,sizeof(record));
+  while (status != WizardFalse)
+  {
+    offset=(WizardOffsetType) lseek(GetFileDescriptor(file_info),0,SEEK_CUR);
+    if (offset == extent)
+      break;
+    signature=0;
+    status=ReadFile32Bits(file_info,&signature);
+    if ((status != WizardFalse) && (signature != WizardSignature))
+      status=WizardFalse;
+    if (status != WizardFalse)
+      status=ReadKeyringRecord(file_info,&record);
+    ResetKeyringRecord(&record);
+  }
+  if (status == WizardFalse)
+    return(ThrowCorruptKeyring(GetWizardModule(),file_info,exception));
+  file_info=DestroyFileInfo(file_info,exception);
+  return(WizardTrue);
+}
+
 WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
   ExceptionInfo *exception)
 {
@@ -602,6 +657,8 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
         "longer than %lu bytes)",(unsigned long) KeyringMaxFieldLength);
       return(WizardFalse);
     }
+  if (IsKeyringIntact(keyring_info->path,exception) == WizardFalse)
+    return(WizardFalse);
   import_info=AcquireKeyringInfo(keyring_info->path);
   SetKeyringId(import_info,keyring_info->id);
   if (ExportKeyringKey(import_info,exception) != WizardFalse)
@@ -670,6 +727,13 @@ WizardExport WizardBooleanType ImportKeyringKey(KeyringInfo *keyring_info,
       (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
         "unable to write keyring `%s': %s",GetFilePath(file_info),
         strerror(errno));
+      /*
+        Remove the partial record so the existing keys remain usable.
+      */
+      if (ftruncate(GetFileDescriptor(file_info),(off_t) offset) != 0)
+        (void) ThrowWizardException(exception,GetWizardModule(),KeyringError,
+          "unable to restore keyring `%s': %s",GetFilePath(file_info),
+          strerror(errno));
       file_info=DestroyFileInfo(file_info,exception);
       return(WizardFalse);
     }

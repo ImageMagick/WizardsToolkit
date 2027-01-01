@@ -158,6 +158,12 @@ maintainer-clean-local:
 
 check-local: 
 
+# These tests read files that earlier tests create: keep "make -j check" in order
+utilities/tests/cipher-info.log: utilities/tests/encipher.log
+utilities/tests/decipher.log: utilities/tests/encipher.log
+utilities/tests/keyring.log: utilities/tests/encipher.log
+utilities/tests/digest.log: utilities/tests/decipher.log
+
 # drd: valgrind's newer thread error detector
 drd:
 	$(MAKE) MEMCHECK='valgrind --tool=drd --check-stack-var=yes --var-info=yes \

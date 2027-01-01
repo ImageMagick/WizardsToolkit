@@ -38,6 +38,12 @@ supported: decipher them with an earlier release and encipher them again.
 - Parsing the cipher properties wrote one byte past a stack buffer when a key
   name was `WizardPathExtent` characters or longer.  The properties size is
   now limited to 1 MiB, and LZMA decompression to the memory level 9 requires.
+- `digest -authenticate` ran a shell command if a digest file named a content
+  path that begins with `|`; it now refuses.
+- `digest -authenticate` wrote one byte past a stack buffer when a key name was
+  `WizardPathExtent` characters or longer.
+- ML-KEM key generation and encapsulation seeds are zeroed before their memory
+  is released.
 - The random reservoir and the initial generator nonce were always zero.  They
   are now derived from the gathered entropy with a labeled HMAC.
 - Passphrases, secret keys, private keys, and shared secrets are zeroed before
@@ -86,6 +92,18 @@ supported: decipher them with an earlier release and encipher them again.
   read's length, overflowing the heap after a short read (pipes, FIFOs).
 - Twofish shifted bytes into the sign bit of an `int` (undefined behavior).
 - Memory leaks in `digest`, `keyring`, and the `decipher` error paths.
+- Adding a key to a file that is not a keyring overwrote the start of the file,
+  and adding one to a damaged keyring enciphered content that could never be
+  deciphered; both now fail and leave the file as it was.  A partial record is
+  removed if a keyring write fails.
+- `keyring` overwrote a keyring named as its output file (e.g.
+  `keyring my.xdm`), losing its keys; it now refuses.
+- `keyring -list type`, `keyring -help`, and `digest -list type` created or
+  truncated a file named after their last argument.
+- `digest -authenticate` looped forever on binary content, and could not open
+  content whose path includes whitespace or XML markup characters.
+- `digest` and `keyring` aborted if the hash was `None` or `Undefined`.
+- `make -j check` ran tests before the tests that create their input.
 
 ### Performance
 

@@ -114,6 +114,20 @@ static void DigestUsage()
   Exit(0);
 }
 
+static void DecodeXMLEntities(char **content)
+{
+  /*
+    Undo CanonicalXMLContent(); the ampersand must come last.
+  */
+  (void) SubstituteString(content,"&lt;","<");
+  (void) SubstituteString(content,"&gt;",">");
+  (void) SubstituteString(content,"&quot;","\"");
+  (void) SubstituteString(content,"&#xA;","\n");
+  (void) SubstituteString(content,"&#x9;","\t");
+  (void) SubstituteString(content,"&#xD;","\r");
+  (void) SubstituteString(content,"&amp;","&");
+}
+
 static WizardBooleanType AuthenticateDigest(int argc,char **argv,
   ExceptionInfo *exception)
 {
@@ -164,6 +178,7 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
     *content;
 
   WizardBooleanType
+    quoted,
     status;
 
   status=WizardTrue;
@@ -279,13 +294,29 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
               Get the key.
             */
             p=key;
+            quoted=WizardFalse;
             do
             {
-              if (isspace((int) ((unsigned char) c)) != 0)
-                break;
-              if (c == (int) '>')
-                break;
-              if ((size_t) (p-key) < WizardPathExtent)
+              if (quoted == WizardFalse)
+                {
+                  if (isspace((int) ((unsigned char) c)) != 0)
+                    break;
+                  if (c == (int) '>')
+                    break;
+                }
+              if (c == (int) '"')
+                {
+                  /*
+                    The quoted content path may include whitespace.
+                  */
+                  if (quoted != WizardFalse)
+                    quoted=WizardFalse;
+                  else
+                    if (((p-key) == 10) &&
+                        (LocaleNCompare(key,"rdf:about=",10) == 0))
+                      quoted=WizardTrue;
+                }
+              if ((size_t) (p-key) < (WizardPathExtent-1))
                 *p++=(char) c;
               c=ReadBlobByte(digest_blob);
             } while (c != EOF);
@@ -365,7 +396,7 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
 
                     algorithm=ParseWizardOption(WizardHashOptions,WizardFalse,
                       key+7);
-                    if (algorithm < 0)
+                    if (algorithm <= (ssize_t) NoHash)
                       break;
                     hash=(HashType) algorithm;
                     StripString(options);
@@ -379,12 +410,13 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
               case 'r':
               case 'R':
               {
-                if (LocaleNCompare(key,"rdf:about",9) == 0)
+                if (LocaleNCompare(key,"rdf:about=",10) == 0)
                   {
                     StripString(key+10);
                     if (path != (char *) NULL)
                       path=DestroyString(path);
-                    path=ConstantString(key+10);
+                    path=AcquireString(key+10);
+                    DecodeXMLEntities(&path);
                     if (digest != (char *) NULL)
                       {
                         digest=DestroyString(digest);
@@ -414,6 +446,18 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
                 if ((LocaleCompare(key,"/digest:Content") == 0) ||
                     (LocaleCompare(key,"/rdf:Description") == 0))
                   {
+                    if (*path == '|')
+                      {
+                        /*
+                          OpenBlob() runs such a path as a shell command; never
+                          do so on behalf of a digest file.
+                        */
+                        (void) ThrowWizardException(exception,GetWizardModule(),
+                          FileError,"refusing to run a command named by a "
+                          "digest file: `%s'",path);
+                        status=WizardFalse;
+                        break;
+                      }
                     content_blob=OpenBlob(path,ReadBinaryBlobMode,WizardFalse,
                       exception);
                     if (content_blob == (BlobInfo *) NULL)
@@ -494,6 +538,8 @@ static WizardBooleanType AuthenticateDigest(int argc,char **argv,
           c=ReadBlobByte(digest_blob);
       }
       options=DestroyString(options);
+      if ((c != '>') && (c != EOF) && (isgraph(c) == 0))
+        c=ReadBlobByte(digest_blob);  /* always make progress */
     }
     if (CloseBlob(digest_blob) == WizardFalse)
       ThrowFileException(exception,FileError,argv[i]);
@@ -607,6 +653,32 @@ WizardExport WizardBooleanType DigestCommand(int argc,char **argv,
         return(status);
       }
   }
+  /*
+    Options that only print must not open (and truncate) their argument.
+  */
+  for (i=1; i < (ssize_t) argc; i++)
+  {
+    ssize_t
+      list;
+
+    option=argv[i];
+    if (LocaleCompare(option,"-list") != 0)
+      continue;
+    i++;
+    if (i == (ssize_t) argc)
+      ThrowDigestException(OptionError,"missing list type: `%s'",option);
+    if (LocaleCompare(argv[i],"configure") == 0)
+      {
+        (void) ListConfigureInfo((FILE *) NULL,exception);
+        Exit(0);
+      }
+    list=ParseWizardOption(WizardListOptions,WizardFalse,argv[i]);
+    if (list < 0)
+      ThrowDigestException(OptionFatalError,"unrecognized list type: `%s'",
+        argv[i]);
+    (void) ListWizardOptions((FILE *) NULL,(WizardOption) list,exception);
+    Exit(0);
+  }
   digest_blob=OpenBlob(argv[argc-1],WriteBinaryBlobMode,WizardTrue,exception);
   if (digest_blob == (BlobInfo *) NULL)
     return(WizardFalse);
@@ -658,7 +730,7 @@ WizardExport WizardBooleanType DigestCommand(int argc,char **argv,
                   ThrowDigestException(OptionError,"missing hash type: `%s'",
                     option);
                 type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
-                if (type < 0)
+                if (type <= (ssize_t) NoHash)
                   ThrowDigestException(OptionFatalError,"unrecognized hash "
                     "type: `%s'",argv[i]);
                 hash=(HashType) type;
@@ -673,30 +745,6 @@ WizardExport WizardBooleanType DigestCommand(int argc,char **argv,
           }
           case 'l':
           {
-            if (LocaleCompare("list",option+1) == 0)
-              {
-                ssize_t
-                  list;
-
-                if (*option == '+')
-                  break;
-                i++;
-                if (i == (ssize_t) argc)
-                  ThrowDigestException(OptionError,"missing list type: `%s'",
-                    option);
-                if (LocaleCompare(argv[i],"configure") == 0)
-                  {
-                    (void) ListConfigureInfo((FILE *) NULL,exception);
-                    Exit(0);
-                  }
-                list=ParseWizardOption(WizardListOptions,WizardFalse,argv[i]);
-                if (list < 0)
-                  ThrowDigestException(OptionFatalError,"unrecognized list "
-                    "type: `%s'",argv[i]);
-                (void) ListWizardOptions((FILE *) NULL,(WizardOption) list,
-                  exception);
-                Exit(0);
-              }
             if (LocaleCompare("log",option+1) == 0)
               {
                 if (*option == '+')
@@ -758,7 +806,7 @@ WizardExport WizardBooleanType DigestCommand(int argc,char **argv,
     }
     FinalizeHash(hash_info);
     digest_rdf=AcquireString("  <digest:Content rdf:about=\"");
-    canonical_path=CanonicalXMLContent(argv[i],WizardFalse);
+    canonical_path=CanonicalXMLContent(argv[i],WizardTrue);
     (void) ConcatenateString(&digest_rdf,canonical_path);
     canonical_path=DestroyString(canonical_path);
     (void) ConcatenateString(&digest_rdf,"\">\n");

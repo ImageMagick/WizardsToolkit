@@ -48,6 +48,7 @@
 #include "wizard/blob-private.h"
 #include "wizard/exception-private.h"
 #include "wizard/string-private.h"
+#include "wizard/utility-private.h"
 #if defined(WIZARDSTOOLKIT_HAVE_UTIME)
 #if defined(WIZARDSTOOLKIT_HAVE_UTIME_H)
 #include <utime.h>
@@ -356,6 +357,60 @@ WizardExport WizardBooleanType ExportKeyring(int argc,char **argv,
   return(status);
 }
 
+static WizardBooleanType IsKeyringFile(const char *filename)
+{
+#define KeyringMagick  "\177SEE"
+#define KeyringType  "keyring"
+
+  ExceptionInfo
+    *sans;
+
+  size_t
+    length;
+
+  StringInfo
+    *header,
+    *type;
+
+  struct stat
+    properties;
+
+  unsigned char
+    *blob;
+
+  WizardBooleanType
+    status;
+
+  /*
+    Is this existing file a keyring?  Its keys cannot be recovered once it is
+    overwritten.
+  */
+  if (strcmp(filename,"-") == 0)
+    return(WizardFalse);
+  if ((stat_utf8(filename,&properties) != 0) ||
+      (S_ISREG(properties.st_mode) == 0))
+    return(WizardFalse);
+  header=GetWizardMagick((const unsigned char *) KeyringMagick,
+    strlen(KeyringMagick));
+  type=GetWizardMagick((const unsigned char *) KeyringType,strlen(KeyringType));
+  ConcatenateStringInfo(header,type);
+  type=DestroyStringInfo(type);
+  sans=AcquireExceptionInfo();
+  blob=(unsigned char *) FileToBlob(filename,GetStringInfoLength(header),
+    &length,sans);
+  sans=DestroyExceptionInfo(sans);
+  status=WizardFalse;
+  if (blob != (unsigned char *) NULL)
+    {
+      if ((length == GetStringInfoLength(header)) &&
+          (memcmp(blob,GetStringInfoDatum(header),length) == 0))
+        status=WizardTrue;
+      blob=(unsigned char *) RelinquishWizardMemory(blob);
+    }
+  header=DestroyStringInfo(header);
+  return(status);
+}
+
 WizardExport WizardBooleanType GenerateKeyring(int argc,char **argv,
   ExceptionInfo *exception)
 {
@@ -454,7 +509,7 @@ WizardExport WizardBooleanType GenerateKeyring(int argc,char **argv,
               ThrowKeyringException(OptionError,"missing key hash: `%s'",
                 option);
             type=ParseWizardOption(WizardHashOptions,WizardFalse,argv[i]);
-            if (type < 0)
+            if (type <= (ssize_t) NoHash)
               ThrowKeyringException(OptionFatalError,"unrecognized key hash: "
                 "`%s'",argv[i]);
             key_hash=(HashType) type;
@@ -517,6 +572,10 @@ WizardExport WizardBooleanType GenerateKeyring(int argc,char **argv,
   }
   if (IsWizardOption(filename) != WizardFalse)
     ThrowKeyringException(OptionError,"missing public key filename: `%s'",
+      filename);
+  if ((IsKeyringFile(filename) != WizardFalse) ||
+      ((keyring != (char *) NULL) && (strcmp(keyring,filename) == 0)))
+    ThrowKeyringException(FileError,"refusing to overwrite keyring: `%s'",
       filename);
   /*
     Generate the key pair: the private key goes to the keyring, the public key
@@ -605,9 +664,44 @@ WizardExport WizardBooleanType KeyringCommand(int argc,char **argv,
     if (LocaleCompare(option+1,"generate") == 0)
       return(GenerateKeyring(argc,argv,exception));
   }
+  /*
+    Options that only print must not open (and truncate) their argument.
+  */
+  for (i=1; i < (ssize_t) argc; i++)
+  {
+    ssize_t
+      list;
+
+    option=argv[i];
+    if ((LocaleCompare(option,"-help") == 0) ||
+        (LocaleCompare(option,"--help") == 0))
+      KeyringUsage();
+    if (LocaleCompare(option,"-list") != 0)
+      continue;
+    i++;
+    if (i == (ssize_t) argc)
+      ThrowKeyringException(OptionError,"missing list type: `%s'",option);
+    if (LocaleCompare(argv[i],"configure") == 0)
+      {
+        (void) ListConfigureInfo((FILE *) NULL,exception);
+        Exit(0);
+      }
+    list=ParseWizardOption(WizardListOptions,WizardFalse,argv[i]);
+    if (list < 0)
+      ThrowKeyringException(OptionFatalError,"unrecognized list type: `%s'",
+        argv[i]);
+    (void) ListWizardOptions((FILE *) NULL,(WizardOption) list,exception);
+    Exit(0);
+  }
+  if (IsKeyringFile(argv[argc-1]) != WizardFalse)
+    ThrowKeyringException(FileError,"refusing to overwrite keyring: `%s'",
+      argv[argc-1]);
   keyring_blob=OpenBlob(argv[argc-1],WriteBinaryBlobMode,WizardTrue,exception);
   if (keyring_blob == (BlobInfo *) NULL)
-    return(WizardFalse);
+    {
+      DestroyKeyring();
+      return(WizardFalse);
+    }
   (void) WriteBlobString(keyring_blob,"<?xml version=\"1.0\"?>\n");
   (void) WriteBlobString(keyring_blob,"<rdf:RDF xmlns:rdf=\""
     "http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n");
@@ -640,42 +734,8 @@ WizardExport WizardBooleanType KeyringCommand(int argc,char **argv,
             option);
           break;
         }
-        case 'h':
-        {
-          if ((LocaleCompare("help",option+1) == 0) ||
-              (LocaleCompare("-help",option+1) == 0))
-            KeyringUsage();
-          ThrowKeyringException(OptionFatalError,"unrecognized option: `%s'",
-            option);
-          break;
-        }
         case 'l':
         {
-          if (LocaleCompare(option,"-list") == 0)
-            {
-              ssize_t
-                list;
-
-              if (*option == '+')
-                break;
-              i++;
-              if (i == (ssize_t) argc)
-                ThrowKeyringException(OptionError,"missing list type: `%s'",
-                  option);
-              if (LocaleCompare(argv[i],"configure") == 0)
-                {
-                  (void) ListConfigureInfo((FILE *) NULL,exception);
-                  Exit(0);
-                }
-              list=ParseWizardOption(WizardListOptions,WizardFalse,argv[i]);
-              if (list < 0)
-                ThrowKeyringException(OptionFatalError,"unrecognized list "
-                  "type: `%s'",argv[i]);
-              (void) ListWizardOptions((FILE *) NULL,(WizardOption) list,
-                exception);
-              Exit(0);
-              break;
-            }
           if (LocaleCompare("log",option+1) == 0)
             {
               if (*option == '+')

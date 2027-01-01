@@ -10,10 +10,25 @@
 
 set -e # Exit on any error
 . ${srcdir}/utilities/tests/common.shi
-echo "1..1"
+echo "1..5"
 
 PLANETEXT="README.txt~"
 DIGESTRDF="digest.rdf"
 ${DIGEST} ${PLAINTEXT} ${PLANETEXT} ${DIGESTRDF}
 ${DIGEST} -authenticate ${DIGESTRDF} - && echo "ok" || echo "not ok"
+
+cp ${PLAINTEXT} "robust a&b.txt"
+${DIGEST} "robust a&b.txt" robust.rdf && ${DIGEST} -authenticate robust.rdf - && echo "ok 2 - filename with whitespace and markup characters" || echo "not ok 2 - filename with whitespace and markup characters"
+
+rm -f robust.pipe
+printf '<digest:Content rdf:about="|touch robust.pipe"> <digest:SHA256>00</digest:SHA256> </digest:Content>\n' > robust.rdf
+! ${DIGEST} -authenticate robust.rdf - 2>/dev/null && test ! -f robust.pipe && echo "ok 3 - digest file cannot run a command" || echo "not ok 3 - digest file cannot run a command"
+
+printf '\001 not a digest \200' > robust.rdf
+${DIGEST} -authenticate robust.rdf - >/dev/null 2>&1 || :
+echo "ok 4 - binary junk terminates"
+
+awk 'BEGIN { printf "<"; for (i=0; i < 5000; i++) printf "x"; print " >" }' > robust.rdf
+${DIGEST} -authenticate robust.rdf - >/dev/null 2>&1 && echo "ok 5 - long key" || echo "not ok 5 - long key"
+rm -f "robust a&b.txt" robust.rdf robust.pipe
 :

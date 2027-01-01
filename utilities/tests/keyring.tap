@@ -10,10 +10,24 @@
 
 set -e # Exit on any error
 . ${srcdir}/utilities/tests/common.shi
-echo "1..1"
+echo "1..5"
 
 KEYRINGRDF="keyring.rdf"
 MYKEYRING="keyring.xdm"
 ${KEYRING} ${MYKEYRING} ${KEYRINGRDF} && echo "ok" || echo "not ok"
 cat ${KEYRINGRDF}
+
+cp ${MYKEYRING} guard.xdm
+! ${KEYRING} guard.xdm 2>/dev/null && cmp ${MYKEYRING} guard.xdm && echo "ok 2 - refuse to overwrite a keyring" || echo "not ok 2 - refuse to overwrite a keyring"
+
+cp ${PLAINTEXT} guard.txt
+chmod u+w guard.txt
+! ${ENCIPHER} -keyring guard.txt -passphrase ${PASSPHRASE} ${PLAINTEXT} guard.cip 2>/dev/null && cmp ${PLAINTEXT} guard.txt && echo "ok 3 - refuse to add a key to a file that is not a keyring" || echo "not ok 3 - refuse to add a key to a file that is not a keyring"
+
+printf 'x' >> guard.xdm
+cp guard.xdm damaged.xdm
+! ${ENCIPHER} -keyring guard.xdm -passphrase ${PASSPHRASE} ${PLAINTEXT} guard.cip 2>/dev/null && cmp damaged.xdm guard.xdm && echo "ok 4 - refuse to add a key to a damaged keyring" || echo "not ok 4 - refuse to add a key to a damaged keyring"
+
+${KEYRING} -list Hash > /dev/null && test ! -f Hash && echo "ok 5 - list option does not create a file" || echo "not ok 5 - list option does not create a file"
+rm -f guard.xdm guard.txt guard.cip damaged.xdm
 :

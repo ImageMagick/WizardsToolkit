@@ -1065,7 +1065,7 @@ WizardExport WizardBooleanType EncapsulateMLKEM(MLKEMInfo *mlkem_info,const Stri
   if (seed == (StringInfo *) NULL)
     return(WizardFalse);
   status=EncapsulateMLKEMFromSeed(mlkem_info,public_key,seed);
-  seed=DestroyStringInfo(seed);
+  seed=DestroySecretString(seed);
   return(status);
 }
 
@@ -1223,9 +1223,9 @@ WizardExport WizardBooleanType GenerateMLKEMKeys(MLKEMInfo *mlkem_info)
   if ((d != (StringInfo *) NULL) && (z != (StringInfo *) NULL))
     status=GenerateMLKEMKeysFromSeed(mlkem_info,d,z);
   if (d != (StringInfo *) NULL)
-    d=DestroyStringInfo(d);
+    d=DestroySecretString(d);
   if (z != (StringInfo *) NULL)
-    z=DestroyStringInfo(z);
+    z=DestroySecretString(z);
   return(status);
 }
 
